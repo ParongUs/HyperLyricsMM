@@ -68,6 +68,13 @@ data class ModuleSettings(
     val minimalMaxWidthDp: Int = 132, // 80..200
     val unlockIslandWidthLimit: Boolean = true,
 
+    // Screen-Off Pure-Black OLED Flowing Lyrics (Does NOT trigger Always-On Display)
+    val screenOffLyricsEnabled: Boolean = false,
+    val screenOffBrightnessPercent: Int = 12, // 5..40
+    val screenOffFontSizeSp: Float = 24.0f, // 18..32
+    val screenOffShowTrackInfo: Boolean = true,
+    val screenOffTimeoutMinutes: Int = 15, // 5, 15, 30, or 0 (unlimited while playing)
+
     // Offline YouTube Music Premium Downloads
     val offlinePremiumSyncEnabled: Boolean = true,
     val offlineYtmDbReadEnabled: Boolean = true,
@@ -134,6 +141,12 @@ object ModuleConfig {
     const val KEY_MINIMAL_FONT_SIZE_SP = "minimal_font_size_sp"
     const val KEY_MINIMAL_MAX_WIDTH_DP = "minimal_max_width_dp"
     const val KEY_UNLOCK_ISLAND_WIDTH_LIMIT = "unlock_island_width_limit"
+
+    const val KEY_SCREEN_OFF_LYRICS_ENABLED = "screen_off_lyrics_enabled"
+    const val KEY_SCREEN_OFF_BRIGHTNESS_PERCENT = "screen_off_brightness_percent"
+    const val KEY_SCREEN_OFF_FONT_SIZE_SP = "screen_off_font_size_sp"
+    const val KEY_SCREEN_OFF_SHOW_TRACK_INFO = "screen_off_show_track_info"
+    const val KEY_SCREEN_OFF_TIMEOUT_MINUTES = "screen_off_timeout_minutes"
 
     const val KEY_OFFLINE_PREMIUM_SYNC_ENABLED = "offline_premium_sync_enabled"
     const val KEY_OFFLINE_YTM_DB_READ_ENABLED = "offline_ytm_db_read_enabled"
@@ -282,6 +295,11 @@ object ModuleConfig {
             minimalFontSizeSp = prefs.getFloat(KEY_MINIMAL_FONT_SIZE_SP, 11.0f).coerceIn(9f, 13.5f),
             minimalMaxWidthDp = prefs.getInt(KEY_MINIMAL_MAX_WIDTH_DP, 132).coerceIn(80, 200),
             unlockIslandWidthLimit = prefs.getBoolean(KEY_UNLOCK_ISLAND_WIDTH_LIMIT, true),
+            screenOffLyricsEnabled = prefs.getBoolean(KEY_SCREEN_OFF_LYRICS_ENABLED, false),
+            screenOffBrightnessPercent = prefs.getInt(KEY_SCREEN_OFF_BRIGHTNESS_PERCENT, 12).coerceIn(5, 40),
+            screenOffFontSizeSp = prefs.getFloat(KEY_SCREEN_OFF_FONT_SIZE_SP, 24.0f).coerceIn(18f, 32f),
+            screenOffShowTrackInfo = prefs.getBoolean(KEY_SCREEN_OFF_SHOW_TRACK_INFO, true),
+            screenOffTimeoutMinutes = prefs.getInt(KEY_SCREEN_OFF_TIMEOUT_MINUTES, 15).coerceIn(0, 120),
             offlinePremiumSyncEnabled = prefs.getBoolean(KEY_OFFLINE_PREMIUM_SYNC_ENABLED, true),
             offlineYtmDbReadEnabled = prefs.getBoolean(KEY_OFFLINE_YTM_DB_READ_ENABLED, true),
             externalFallbackEnabled = prefs.getBoolean(KEY_EXTERNAL_FALLBACK_ENABLED, false),
@@ -321,6 +339,11 @@ object ModuleConfig {
         editor.putFloat(KEY_MINIMAL_FONT_SIZE_SP, settings.minimalFontSizeSp)
         editor.putInt(KEY_MINIMAL_MAX_WIDTH_DP, settings.minimalMaxWidthDp)
         editor.putBoolean(KEY_UNLOCK_ISLAND_WIDTH_LIMIT, settings.unlockIslandWidthLimit)
+        editor.putBoolean(KEY_SCREEN_OFF_LYRICS_ENABLED, settings.screenOffLyricsEnabled)
+        editor.putInt(KEY_SCREEN_OFF_BRIGHTNESS_PERCENT, settings.screenOffBrightnessPercent)
+        editor.putFloat(KEY_SCREEN_OFF_FONT_SIZE_SP, settings.screenOffFontSizeSp)
+        editor.putBoolean(KEY_SCREEN_OFF_SHOW_TRACK_INFO, settings.screenOffShowTrackInfo)
+        editor.putInt(KEY_SCREEN_OFF_TIMEOUT_MINUTES, settings.screenOffTimeoutMinutes)
         editor.putBoolean(KEY_OFFLINE_PREMIUM_SYNC_ENABLED, settings.offlinePremiumSyncEnabled)
         editor.putBoolean(KEY_OFFLINE_YTM_DB_READ_ENABLED, settings.offlineYtmDbReadEnabled)
         editor.putBoolean(KEY_EXTERNAL_FALLBACK_ENABLED, settings.externalFallbackEnabled)

@@ -27,6 +27,7 @@ import com.hyperlyrics.mm.lyrics.model.TrackLyrics
 import com.hyperlyrics.mm.lyrics.sync.LyricsTimelineEngine
 import com.hyperlyrics.mm.lyrics.ytm.YouTubeMusicInnertubeClient
 import com.hyperlyrics.mm.xposed.RuntimeSettingsHolder
+import com.hyperlyrics.mm.xposed.screenoff.ScreenOffLyricsController
 import kotlinx.serialization.json.Json
 import java.util.LinkedHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -167,6 +168,7 @@ object YouTubeMusicSessionTracker {
             appContext = appCtx
             RuntimeSettingsHolder.attachSystemContext(appCtx)
         }
+        ScreenOffLyricsController.start(appCtx)
         registerLyricsUpdatedReceiver(appCtx)
 
         if (token != null && token != activeToken) {

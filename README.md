@@ -17,6 +17,9 @@
   - Smart lookup: uses exact YouTube Music Innertube timed lyrics for YouTube Music, and prioritizes duration-matched synced **LRCLIB** (with automatic YouTube Music fallback) for Spotify, Deezer, Apple Music, and local players.
 - **Minimal (Collapsed) Island — Optional Single-Line Lyrics**
   - Toggleable on/off in settings. Displays smaller (`9–13.5sp`), crisp single-line synced lyrics beside the camera punch-hole with smooth slide transitions and horizontal marquee.
+- **Screen-Off Flowing Lyrics (Pure-Black OLED, Never Triggers AOD)**
+  - Opt-in pure `#000000` OLED full-screen lyrics canvas inside SystemUI when you turn off the screen while music is playing — **never enables or triggers Always-On Display (AOD)**.
+  - Window-scoped low brightness (`5%–40%`), configurable font size (`18–32sp`), subtle OLED burn-in drift every 45s, pocket proximity auto-sleep, 6s pause auto-sleep, configurable auto-off timeout (`5m / 15m / 30m / Always`), double-tap to wake to Lock Screen, and Power button to turn completely off.
 - **Offline YouTube Music Premium Downloads**
   - **Auto Pre-Cache & Permanent Pinning:** Reads YouTube Music's offline downloads list and permanently pins their official timed lyrics into a local SQLite database (`is_pinned = 1`, immune to LRU eviction).
   - **Direct Offline Storage Extraction:** When completely offline, reads YouTube Music's own local entity/offline SQLite protobuf blobs and displayed Lyrics tab text directly inside the YouTube Music process.
@@ -35,6 +38,7 @@
 - **Gerçek Kilitleme / Yüzen Sabitleme Modu:** Kartın sağ üstündeki **Kilitle (`📌`)** butonuna bastığınızda (veya Otomatik Kilitleme açıkken) SystemUI içinde dış dokunuşları ve klavyeyi tamamen alta geçiren sabit bir yüzen ada penceresi açılır; ekranda başka uygulamalarda gezerken veya yazarken kesinlikle küçülmez, üst başlıktan tutup dikey olarak kaydırabilirsiniz.
 - **Çoklu Müzik Uygulaması Desteği:** **YouTube Music** (RVX/ReVanced dahil), **Spotify**, **Deezer**, **Apple Music**, **Tidal**, **SoundCloud**, **Amazon Music** ve popüler yerel oynatıcılar (**Xiaomi Müzik, Samsung Müzik, Poweramp, Musicolet, Oto Music, Symfonium** vb.) ek LSPosed kapsamı gerekmeden doğrudan Sistem Arayüzü üzerinden çalışır.
 - **Minimal Ada (İsteğe Bağlı):** Ayarlardan açılıp kapatılabilen, daha küçük puntolu, tek satır kayan şarkı sözleri.
+- **Ekran Kapalı Akan Sözler (AOD Tetiklemez):** Always-On Display'i tetiklemeden, müzik çalarken ekranı kapattığınızda saf siyah (`#000000`) OLED ekranda düşük parlaklık (`%5–%40`), OLED yanma önleyici piksel kaydırması, cep sensörü ve müzik durunca otomatik kapanma ile akan sözler. Çift dokunuş uyandırır, Güç tuşu ekranı tamamen kapatır.
 - **İnternetsiz YouTube Music Premium Desteği:** Premium ile indirilen şarkıların sözlerini otomatik önbelleğe sabitler ve çevrimdışıyken YouTube Music'in yerel deposundan/ekranından okuyabilir.
 - **Sözü Olmayan Şarkılar İçin Opsiyonel Çözümler:** LRCLIB, YouTube Altyazıları, NetEase, yerel `.lrc`/`.ttml` klasörü & yapıştırma veya Android 13+ cihaz içi çevrimdışı ses-söz çıkarıcı.
 - **4 Sekmeli Türkçe & İngilizce Arayüz + Geri Bildirim:** Ana Sayfa, Ada, Kaynaklar ve Destek sekmeleri; canlı interaktif önizleme, log görüntüleyici ve doğrudan geri bildirim (`mehmeteymensevik@gmail.com`).

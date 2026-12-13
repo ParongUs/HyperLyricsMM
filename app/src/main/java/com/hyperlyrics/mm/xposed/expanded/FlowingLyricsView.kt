@@ -48,6 +48,21 @@ class FlowingLyricsView(context: Context) : View(context) {
     var onSeekRequested: ((Long) -> Unit)? = null
     var onRetryRequested: (() -> Unit)? = null
 
+    var centeredOledMode: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            footerPaint.textAlign = if (value) Paint.Align.CENTER else Paint.Align.LEFT
+            layoutDirty = true
+            invalidate()
+        }
+
+    var handleTouches: Boolean = true
+        set(value) {
+            field = value
+            isClickable = value
+        }
+
     private var lyricsState: LyricsState = LyricsState.Idle
     private var isPlaying: Boolean = false
     private var syncOffsetMs: Int = 0
@@ -145,8 +160,9 @@ class FlowingLyricsView(context: Context) : View(context) {
         tapToSeek: Boolean,
         showInterludeDots: Boolean
     ) {
-        val sizeChanged = abs(this.fontSizeSp - fontSizeSp) > 0.05f
-        this.fontSizeSp = fontSizeSp.coerceIn(11f, 18f)
+        val clampedSize = fontSizeSp.coerceIn(11f, 34f)
+        val sizeChanged = abs(this.fontSizeSp - clampedSize) > 0.05f
+        this.fontSizeSp = clampedSize
         this.accentColor = accentColor
         this.syncOffsetMs = syncOffsetMs
         this.tapToSeekEnabled = tapToSeek
@@ -223,6 +239,7 @@ class FlowingLyricsView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!handleTouches) return false
         val state = lyricsState
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -318,8 +335,8 @@ class FlowingLyricsView(context: Context) : View(context) {
     private fun ensureLayoutBuilt(lyrics: TrackLyrics) {
         if (!layoutDirty && cachedItems.size == lyrics.lines.size) return
         val availWidth = (width - paddingLeft - paddingRight - dp(4f).toInt()).coerceAtLeast(dp(40f).toInt())
-        val lineGap = dp(9f)
-        val interludeHeight = dp(20f)
+        val lineGap = if (centeredOledMode) dp(18f) else dp(9f)
+        val interludeHeight = if (centeredOledMode) dp(28f) else dp(20f)
 
         val items = ArrayList<LineLayoutItem>(lyrics.lines.size)
         var y = dp(8f)
@@ -356,10 +373,12 @@ class FlowingLyricsView(context: Context) : View(context) {
     }
 
     private fun buildStaticLayout(text: String, paint: TextPaint, widthPx: Int): StaticLayout {
+        val alignment = if (centeredOledMode) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
+        val extraSpacing = if (centeredOledMode) dp(3.5f) else dp(1.5f)
         return StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setAlignment(alignment)
             .setIncludePad(false)
-            .setLineSpacing(dp(1.5f), 1.0f)
+            .setLineSpacing(extraSpacing, 1.0f)
             .build()
     }
 
@@ -399,7 +418,7 @@ class FlowingLyricsView(context: Context) : View(context) {
                     )
                     lastSnapshot = snapshot
 
-                    val opticalCenterY = height * 0.43f
+                    val opticalCenterY = height * if (centeredOledMode) 0.46f else 0.43f
                     val nowUptime = SystemClock.uptimeMillis()
                     val userOverriding = isUserDragging || nowUptime < userScrollOverrideUntilMs
 
@@ -484,6 +503,9 @@ class FlowingLyricsView(context: Context) : View(context) {
 
         val saveCount = canvas.saveLayer(layerRect, null)
         val contentLeft = paddingLeft.toFloat()
+        val availWidth = (width - paddingLeft - paddingRight - dp(4f)).coerceAtLeast(dp(40f))
+        val dotSpan = dp(3.4f) * 2f + dp(11.5f) * 2f
+        val dotsStartX = if (centeredOledMode) (width - dotSpan) * 0.5f else contentLeft
 
         val activeIdx = lastSnapshot.activeIndex
         val visibleTop = currentScrollY - dp(36f)
@@ -493,8 +515,8 @@ class FlowingLyricsView(context: Context) : View(context) {
         if (showInterludeDots && lastSnapshot.isInterlude && activeIdx < 0) {
             drawInterludeDots(
                 canvas = canvas,
-                startX = contentLeft,
-                centerY = height * 0.43f,
+                startX = dotsStartX,
+                centerY = height * if (centeredOledMode) 0.46f else 0.43f,
                 progress = lastSnapshot.interludeProgress
             )
         }
@@ -509,7 +531,7 @@ class FlowingLyricsView(context: Context) : View(context) {
                 if (showInterludeDots && item.index == activeIdx) {
                     drawInterludeDots(
                         canvas = canvas,
-                        startX = contentLeft,
+                        startX = dotsStartX,
                         centerY = drawY + item.height * 0.5f,
                         progress = lastSnapshot.interludeProgress
                     )
@@ -518,14 +540,24 @@ class FlowingLyricsView(context: Context) : View(context) {
             }
 
             val distance = item.index - activeIdx
-            val baseAlpha = when {
-                distance == 0 && !lastSnapshot.isInterlude -> 1.0f
-                distance < 0 -> 0.30f // passed lines
-                distance == 1 -> 0.56f // immediate next upcoming line
-                distance == 2 -> 0.34f
-                else -> 0.22f
+            val baseAlpha = if (centeredOledMode) {
+                when {
+                    distance == 0 && !lastSnapshot.isInterlude -> 0.96f
+                    distance < 0 -> 0.22f
+                    distance == 1 -> 0.40f
+                    distance == 2 -> 0.24f
+                    else -> 0.14f
+                }
+            } else {
+                when {
+                    distance == 0 && !lastSnapshot.isInterlude -> 1.0f
+                    distance < 0 -> 0.30f // passed lines
+                    distance == 1 -> 0.56f // immediate next upcoming line
+                    distance == 2 -> 0.34f
+                    else -> 0.22f
+                }
             }
-            val finalAlpha = (baseAlpha + (1f - baseAlpha) * focus).coerceIn(0.18f, 1f)
+            val finalAlpha = (baseAlpha + (1f - baseAlpha) * focus).coerceIn(0.12f, 1f)
             val alphaInt = (finalAlpha * 255f).toInt().coerceIn(0, 255)
 
             canvas.save()
@@ -533,9 +565,10 @@ class FlowingLyricsView(context: Context) : View(context) {
 
             if (focus > 0.35f) {
                 val scale = 0.96f + 0.04f * focus
-                canvas.scale(scale, scale, 0f, item.height * 0.5f)
+                val pivotX = if (centeredOledMode) availWidth * 0.5f else 0f
+                canvas.scale(scale, scale, pivotX, item.height * 0.5f)
                 activePaint.alpha = alphaInt
-                val glowAlpha = (focus * 72f).toInt().coerceIn(0, 72)
+                val glowAlpha = (focus * (if (centeredOledMode) 56f else 72f)).toInt().coerceIn(0, 72)
                 activePaint.setShadowLayer(
                     dp(6f) * focus,
                     0f,
@@ -551,11 +584,12 @@ class FlowingLyricsView(context: Context) : View(context) {
             canvas.restore()
         }
 
-        // Authentic YouTube Music source attribution below last line
+        // Authentic source attribution below last line
         val attribution = lyrics.sourceMessage?.takeIf { it.isNotBlank() } ?: "YouTube Music"
         val footerY = (cachedItems.lastOrNull()?.let { it.topY + it.height } ?: 0f) + dp(16f) - currentScrollY
         if (footerY > -dp(20f) && footerY < height + dp(20f)) {
-            canvas.drawText(attribution, contentLeft, footerY, footerPaint)
+            val footerX = if (centeredOledMode) width * 0.5f else contentLeft
+            canvas.drawText(attribution, footerX, footerY, footerPaint)
         }
 
         // Apply soft top & bottom edge gradient mask

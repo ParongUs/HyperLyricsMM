@@ -45,8 +45,9 @@ object FeedbackMailFormatter {
         appendLine(
             "Settings: master=${settings.masterEnabled}, expanded=${settings.expandedLyricsEnabled}, " +
                 "autoPin=${settings.pinExpandedIslandEnabled}, pinBtn=${settings.showPinButtonOnIsland}, " +
-                "minimal=${settings.minimalLyricsEnabled}, offlineSync=${settings.offlinePremiumSyncEnabled}, " +
-                "fallback=${settings.externalFallbackEnabled}, offset=${settings.syncOffsetMs}ms"
+                "minimal=${settings.minimalLyricsEnabled}, screenOff=${settings.screenOffLyricsEnabled}, " +
+                "offlineSync=${settings.offlinePremiumSyncEnabled}, fallback=${settings.externalFallbackEnabled}, " +
+                "offset=${settings.syncOffsetMs}ms"
         )
         if (recentLogs.isNotEmpty()) {
             appendLine("--- Recent Logs (last ${minOf(recentLogs.size, 15)}) ---")

@@ -295,6 +295,7 @@ private fun HyperLyricsMainScreen() {
                     MainTab.ISLAND -> IslandTab(
                         settings = settings,
                         strings = strings,
+                        previewTrack = previewTrack,
                         onUpdateSettings = app::updateSettings
                     )
 

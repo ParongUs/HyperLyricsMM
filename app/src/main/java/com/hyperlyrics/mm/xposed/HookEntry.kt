@@ -7,6 +7,7 @@ import com.hyperlyrics.mm.common.ModuleLogger
 import com.hyperlyrics.mm.xposed.expanded.ExpandedIslandCoordinator
 import com.hyperlyrics.mm.xposed.expanded.ExpandedIslandPinController
 import com.hyperlyrics.mm.xposed.minimal.MinimalIslandCoordinator
+import com.hyperlyrics.mm.xposed.screenoff.ScreenOffLyricsController
 import com.hyperlyrics.mm.xposed.session.YouTubeMusicSessionTracker
 import com.hyperlyrics.mm.xposed.ytm.YouTubeMusicProcessHooker
 import io.github.libxposed.api.XposedInterface.Chain
@@ -77,6 +78,7 @@ class HookEntry : XposedModule() {
                     val result = chain.proceed()
                     (chain.thisObject as? Application)?.let { app ->
                         YouTubeMusicSessionTracker.start(app)
+                        ScreenOffLyricsController.start(app)
                     }
                     return result
                 }
