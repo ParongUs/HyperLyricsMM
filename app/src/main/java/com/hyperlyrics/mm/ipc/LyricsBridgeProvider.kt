@@ -59,6 +59,7 @@ class LyricsBridgeProvider : ContentProvider() {
             METHOD_SYNC_OFFLINE_LIBRARY -> handleSyncOfflineLibrary(extras)
             METHOD_FETCH_LYRICS -> handleFetchLyrics(extras)
             METHOD_GET_SETTINGS -> handleGetSettings()
+            METHOD_SET_SCREEN_OFF_ENABLED -> handleSetScreenOffEnabled(extras)
             METHOD_GET_CACHE_COUNT -> Bundle().apply {
                 putInt(EXTRA_COUNT, cacheDb.count())
                 putInt(EXTRA_PINNED_COUNT, cacheDb.pinnedCount())
@@ -253,6 +254,14 @@ class LyricsBridgeProvider : ContentProvider() {
             putBoolean(ModuleConfig.KEY_SHOW_LIKE_BUTTON, s.showLikeButton)
             putBoolean(ModuleConfig.KEY_TAP_LYRIC_TO_SEEK, s.tapLyricToSeek)
             putBoolean(ModuleConfig.KEY_SHOW_INTERLUDE_DOTS, s.showInterludeDots)
+            putFloat(ModuleConfig.KEY_ISLAND_BORDER_WIDTH_DP, s.islandBorderWidthDp)
+            putInt(ModuleConfig.KEY_ISLAND_BORDER_COLOR_MODE, s.islandBorderColorMode.id)
+            putInt(ModuleConfig.KEY_ISLAND_BORDER_OPACITY_PERCENT, s.islandBorderOpacityPercent)
+            putInt(ModuleConfig.KEY_ISLAND_CORNER_RADIUS_DP, s.islandCornerRadiusDp)
+            putInt(ModuleConfig.KEY_ISLAND_BG_OPACITY_PERCENT, s.islandBgOpacityPercent)
+            putBoolean(ModuleConfig.KEY_LOCKSCREEN_LYRICS_ENABLED, s.lockscreenLyricsEnabled)
+            putBoolean(ModuleConfig.KEY_HIDE_LYRICS_WHEN_UNAVAILABLE, s.hideLyricsWhenUnavailable)
+            putBoolean(ModuleConfig.KEY_SHOW_HIDE_LYRICS_BUTTON, s.showHideLyricsButton)
             putBoolean(ModuleConfig.KEY_MINIMAL_LYRICS_ENABLED, s.minimalLyricsEnabled)
             putInt(ModuleConfig.KEY_MINIMAL_SLOT, s.minimalSlot.id)
             putFloat(ModuleConfig.KEY_MINIMAL_FONT_SIZE_SP, s.minimalFontSizeSp)
@@ -282,6 +291,17 @@ class LyricsBridgeProvider : ContentProvider() {
             putBoolean(ModuleConfig.KEY_SUPPORT_ALL_MEDIA_APPS, s.supportAllMediaApps)
             putInt(ModuleConfig.KEY_SYNC_OFFSET_MS, s.syncOffsetMs)
         }
+    }
+
+    private fun handleSetScreenOffEnabled(extras: Bundle?): Bundle {
+        val ctx = context ?: return Bundle()
+        val enabled = extras?.getBoolean(EXTRA_ENABLED, false) ?: false
+        runCatching {
+            val prefs = ctx.getSharedPreferences(ModuleConfig.PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putBoolean(ModuleConfig.KEY_SCREEN_OFF_LYRICS_ENABLED, enabled).apply()
+            ctx.sendBroadcast(Intent(ModuleConfig.ACTION_SETTINGS_CHANGED))
+        }
+        return Bundle().apply { putBoolean(EXTRA_OK, true) }
     }
 
     private fun readCurrentSettings(ctx: Context) =
@@ -328,6 +348,7 @@ class LyricsBridgeProvider : ContentProvider() {
         const val METHOD_REPORT_PINNED_LYRICS = "reportPinnedLyrics"
         const val METHOD_SYNC_OFFLINE_LIBRARY = "syncOfflineLibrary"
         const val METHOD_GET_SETTINGS = "getSettings"
+        const val METHOD_SET_SCREEN_OFF_ENABLED = "setScreenOffEnabled"
         const val METHOD_GET_CACHE_COUNT = "getCacheCount"
 
         const val EXTRA_VIDEO_ID = "video_id"
@@ -343,6 +364,7 @@ class LyricsBridgeProvider : ContentProvider() {
         const val EXTRA_RAW_JSON = "raw_json"
         const val EXTRA_LYRICS_JSON = "lyrics_json"
         const val EXTRA_OK = "ok"
+        const val EXTRA_ENABLED = "enabled"
         const val EXTRA_ERROR = "error"
         const val EXTRA_COUNT = "count"
         const val EXTRA_PINNED_COUNT = "pinned_count"

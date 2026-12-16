@@ -116,7 +116,7 @@ class LyricsResolver(
         }
 
         if (settings.fallbackYtCaptionsEnabled) {
-            val capId = resolvedId ?: findVideoIdOnly(title, artist)
+            val capId = resolvedId ?: findVideoIdOnly(title, artist, durationMs)
             if (capId != null) {
                 val cap = captionsClient.fetchTimedCaptions(capId, title, artist, durationMs)
                 if (cap != null && cap.hasVocalLines) {
@@ -144,12 +144,19 @@ class LyricsResolver(
         return null
     }
 
-    private fun findVideoIdOnly(title: String, artist: String): String? {
+    private fun findVideoIdOnly(title: String, artist: String, durationMs: Long): String? {
         val cleanT = YouTubeMusicInnertubeClient.cleanTitleForSearch(title)
         val cleanA = YouTubeMusicInnertubeClient.cleanArtistName(artist)
         val query = if (cleanA.isNotEmpty()) "$cleanT $cleanA" else cleanT
         if (query.isBlank()) return null
-        return runCatching { ytmClient.findTopVideoId(query) }.getOrNull()
+        return runCatching {
+            ytmClient.findTopVideoId(
+                query = query,
+                expectedTitle = cleanT.ifEmpty { title },
+                expectedArtist = cleanA,
+                expectedDurationMs = durationMs
+            )
+        }.getOrNull()
     }
 
     private fun hasInternet(): Boolean {

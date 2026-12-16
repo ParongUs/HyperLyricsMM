@@ -70,6 +70,7 @@ internal object PinnedFloatingIslandOverlay {
     private var windowParams: WindowManager.LayoutParams? = null
     private var rootCard: FrameLayout? = null
     private var backdropView: YtmAmbientBackdropView? = null
+    private var rimBorderView: View? = null
     private var leftPane: LinearLayout? = null
     private var dividerView: View? = null
     private var rightPane: FrameLayout? = null
@@ -84,6 +85,13 @@ internal object PinnedFloatingIslandOverlay {
     private var nextBtn: MediaGlyphButton? = null
     private var lyricsView: FlowingLyricsView? = null
     private var pinToggleView: IslandPinToggleView? = null
+    private var lyricsHideBtn: TextView? = null
+    private var resizeGripView: ResizeGripView? = null
+
+    private var savedWinX: Int? = null
+    private var savedWinY: Int? = null
+    private var savedWidthPx: Int? = null
+    private var savedHeightPx: Int? = null
 
     private var currentPalette: YtmCardPalette = YtmCardPalette.DEFAULT_DYNAMIC
     private var currentArtworkBitmap: Bitmap? = null
@@ -158,13 +166,33 @@ internal object PinnedFloatingIslandOverlay {
         ensureSessionListeners()
 
         val dm = context.resources.displayMetrics
-        val cardW = anchorRect?.width()?.takeIf { it > dp(context, 240f) }
+        val defaultW = anchorRect?.width()?.takeIf { it > dp(context, 240f) }
             ?: (dm.widthPixels - dp(context, 28f)).coerceAtLeast(dp(context, 310f))
-        val cardH = anchorRect?.height()?.takeIf { it in dp(context, 136f)..dp(context, 230f) }
+        val defaultH = anchorRect?.height()?.takeIf { it in dp(context, 136f)..dp(context, 230f) }
             ?: dp(context, 168f)
         val minTopY = resolveStatusBarHeight(context) + dp(context, 8f)
-        val topY = anchorRect?.top?.takeIf { it >= minTopY && it < dm.heightPixels / 2 }
+        val defaultTopY = anchorRect?.top?.takeIf { it >= minTopY && it < dm.heightPixels / 2 }
             ?: minTopY
+        val defaultX = ((dm.widthPixels - defaultW) / 2).coerceAtLeast(dp(context, 6f))
+
+        val initialBounds = IslandStyleHelper.clampPinnedBounds(
+            x = savedWinX ?: defaultX,
+            y = savedWinY ?: defaultTopY,
+            width = savedWidthPx ?: defaultW,
+            height = savedHeightPx ?: defaultH,
+            screenWidth = dm.widthPixels,
+            screenHeight = dm.heightPixels,
+            minTopY = resolveStatusBarHeight(context) + dp(context, 2f),
+            minWidth = dp(context, 248f),
+            maxWidth = dm.widthPixels - dp(context, 12f),
+            minHeight = dp(context, 134f),
+            maxHeight = dp(context, 340f),
+            edgeMargin = dp(context, 6f)
+        )
+        val cardW = initialBounds.width
+        val cardH = initialBounds.height
+        val startX = initialBounds.x
+        val topY = initialBounds.y
 
         if (isShowing && rootCard != null) {
             applyStateToViews(settings)
@@ -192,8 +220,8 @@ internal object PinnedFloatingIslandOverlay {
                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT
             ).apply {
-                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                x = 0
+                gravity = Gravity.TOP or Gravity.START
+                x = startX
                 y = topY
                 title = "HyperLyricsMM-PinnedIsland"
             }
@@ -256,13 +284,14 @@ internal object PinnedFloatingIslandOverlay {
         cardH: Int,
         settings: ModuleSettings
     ): FrameLayout {
-        val cornerRadius = dp(context, 26f).toFloat()
+        val cornerRadius = dp(context, settings.islandCornerRadiusDp.toFloat()).toFloat()
 
         val card = FrameLayout(context).apply {
             elevation = dp(context, 14f).toFloat()
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, cornerRadius)
+                    val r = dp(context, RuntimeSettingsHolder.current.islandCornerRadiusDp.toFloat()).toFloat()
+                    outline.setRoundRect(0, 0, view.width, view.height, r)
                 }
             }
             clipToOutline = true
@@ -272,7 +301,7 @@ internal object PinnedFloatingIslandOverlay {
         val backdrop = YtmAmbientBackdropView(context)
         card.addView(backdrop, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        // Subtle crisp card hairline rim
+        // Customizable outer card border / rim
         val rimView = View(context).apply {
             isClickable = false
             isFocusable = false
@@ -302,12 +331,13 @@ internal object PinnedFloatingIslandOverlay {
         }
         splitRow.addView(left, LinearLayout.LayoutParams(leftW, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        // Left Top Header (Album art + Title/Artist) — supports vertical drag to reposition card
+        // Left Top Header (Album art + Title/Artist) — supports free 2D X+Y drag to move card anywhere
         val headerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        attachVerticalDragHandler(headerRow, context)
+        attachFreeDragHandler(headerRow, context)
+        attachFreeDragHandler(left, context)
         left.addView(headerRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val coverSize = dp(context, 44f)
@@ -467,7 +497,33 @@ internal object PinnedFloatingIslandOverlay {
         }
         right.addView(lyrics, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        // Top-right glowing Pin/Unpin toggle badge (1-tap closes pinned floating card)
+        // Top-right controls: Hide/Show Lyrics toggle + glowing Pin/Unpin toggle
+        val hideBtnSize = dp(context, 22f)
+        val hideBtn = TextView(context).apply {
+            text = "✕"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(0xB8FFFFFF.toInt())
+            gravity = Gravity.CENTER
+            elevation = dp(context, 6f).toFloat()
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x36000000)
+                setStroke(dp(context, 0.8f).coerceAtLeast(1), 0x33FFFFFF)
+            }
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                YouTubeMusicSessionTracker.toggleLyricsManuallyHidden()
+            }
+        }
+        card.addView(
+            hideBtn,
+            FrameLayout.LayoutParams(hideBtnSize, hideBtnSize, Gravity.TOP or Gravity.END).apply {
+                marginEnd = dp(context, 38f)
+                topMargin = dp(context, 9f)
+            }
+        )
+
         val pinBtnSize = dp(context, 24f)
         val pinBtn = IslandPinToggleView(context).apply {
             elevation = dp(context, 6f).toFloat()
@@ -483,7 +539,22 @@ internal object PinnedFloatingIslandOverlay {
             }
         )
 
+        // Bottom-right corner resize handle (drag to resize width & height; double-tap to reset)
+        val gripSize = dp(context, 22f)
+        val grip = ResizeGripView(context).apply {
+            elevation = dp(context, 7f).toFloat()
+        }
+        attachResizeHandler(grip, context)
+        card.addView(
+            grip,
+            FrameLayout.LayoutParams(gripSize, gripSize, Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = dp(context, 4f)
+                bottomMargin = dp(context, 4f)
+            }
+        )
+
         backdropView = backdrop
+        rimBorderView = rimView
         leftPane = left
         dividerView = div
         rightPane = right
@@ -498,15 +569,19 @@ internal object PinnedFloatingIslandOverlay {
         nextBtn = next
         lyricsView = lyrics
         pinToggleView = pinBtn
+        lyricsHideBtn = hideBtn
+        resizeGripView = grip
 
         return card
     }
 
-    private fun attachVerticalDragHandler(handleView: View, context: Context) {
+    private fun attachFreeDragHandler(handleView: View, context: Context) {
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         val minTopY = resolveStatusBarHeight(context) + dp(context, 2f)
-        val maxTopY = (context.resources.displayMetrics.heightPixels * 0.65f).roundToInt()
+        val edgeMargin = dp(context, 6f)
+        var startRawX = 0f
         var startRawY = 0f
+        var startWinX = 0
         var startWinY = 0
         var dragging = false
 
@@ -514,24 +589,44 @@ internal object PinnedFloatingIslandOverlay {
             val lp = windowParams ?: return@setOnTouchListener false
             val card = rootCard ?: return@setOnTouchListener false
             val wm = windowManager ?: return@setOnTouchListener false
+            val dm = context.resources.displayMetrics
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    startRawX = event.rawX
                     startRawY = event.rawY
+                    startWinX = lp.x
                     startWinY = lp.y
                     dragging = false
                     true
                 }
 
                 MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - startRawX
                     val dy = event.rawY - startRawY
-                    if (!dragging && abs(dy) > touchSlop) {
+                    if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                         dragging = true
                     }
                     if (dragging) {
-                        val nextY = (startWinY + dy.roundToInt()).coerceIn(minTopY, maxTopY)
-                        if (lp.y != nextY) {
-                            lp.y = nextY
+                        val clamped = IslandStyleHelper.clampPinnedBounds(
+                            x = startWinX + dx.roundToInt(),
+                            y = startWinY + dy.roundToInt(),
+                            width = lp.width,
+                            height = lp.height,
+                            screenWidth = dm.widthPixels,
+                            screenHeight = dm.heightPixels,
+                            minTopY = minTopY,
+                            minWidth = dp(context, 248f),
+                            maxWidth = dm.widthPixels - dp(context, 12f),
+                            minHeight = dp(context, 134f),
+                            maxHeight = dp(context, 340f),
+                            edgeMargin = edgeMargin
+                        )
+                        if (lp.x != clamped.x || lp.y != clamped.y) {
+                            lp.x = clamped.x
+                            lp.y = clamped.y
+                            savedWinX = clamped.x
+                            savedWinY = clamped.y
                             runCatching { wm.updateViewLayout(card, lp) }
                         }
                     }
@@ -548,24 +643,130 @@ internal object PinnedFloatingIslandOverlay {
         }
     }
 
+    private fun attachResizeHandler(gripView: ResizeGripView, context: Context) {
+        val minTopY = resolveStatusBarHeight(context) + dp(context, 2f)
+        val edgeMargin = dp(context, 6f)
+        var startRawX = 0f
+        var startRawY = 0f
+        var startW = 0
+        var startH = 0
+        var lastTapAtMs = 0L
+        var resized = false
+
+        gripView.setOnTouchListener { _, event ->
+            val lp = windowParams ?: return@setOnTouchListener false
+            val card = rootCard ?: return@setOnTouchListener false
+            val wm = windowManager ?: return@setOnTouchListener false
+            val dm = context.resources.displayMetrics
+
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startRawX = event.rawX
+                    startRawY = event.rawY
+                    startW = lp.width
+                    startH = lp.height
+                    resized = false
+                    gripView.setActive(true)
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - startRawX
+                    val dy = event.rawY - startRawY
+                    if (!resized && (abs(dx) > 4f || abs(dy) > 4f)) {
+                        resized = true
+                    }
+                    if (resized) {
+                        val clamped = IslandStyleHelper.clampPinnedBounds(
+                            x = lp.x,
+                            y = lp.y,
+                            width = startW + dx.roundToInt(),
+                            height = startH + dy.roundToInt(),
+                            screenWidth = dm.widthPixels,
+                            screenHeight = dm.heightPixels,
+                            minTopY = minTopY,
+                            minWidth = dp(context, 248f),
+                            maxWidth = dm.widthPixels - dp(context, 12f),
+                            minHeight = dp(context, 134f),
+                            maxHeight = dp(context, 340f),
+                            edgeMargin = edgeMargin
+                        )
+                        if (lp.width != clamped.width || lp.height != clamped.height || lp.x != clamped.x || lp.y != clamped.y) {
+                            lp.x = clamped.x
+                            lp.y = clamped.y
+                            lp.width = clamped.width
+                            lp.height = clamped.height
+                            savedWinX = clamped.x
+                            savedWinY = clamped.y
+                            savedWidthPx = clamped.width
+                            savedHeightPx = clamped.height
+                            runCatching { wm.updateViewLayout(card, lp) }
+                            updateSplitPaneWidths(card.context, clamped.width, RuntimeSettingsHolder.current)
+                        }
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    gripView.setActive(false)
+                    if (!resized && event.actionMasked == MotionEvent.ACTION_UP) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastTapAtMs < 350L) {
+                            // Double-tap grip resets size & position
+                            savedWinX = null
+                            savedWinY = null
+                            savedWidthPx = null
+                            savedHeightPx = null
+                            val defW = (dm.widthPixels - dp(context, 28f)).coerceAtLeast(dp(context, 310f))
+                            val defH = dp(context, 168f)
+                            lp.width = defW
+                            lp.height = defH
+                            lp.x = ((dm.widthPixels - defW) / 2).coerceAtLeast(edgeMargin)
+                            lp.y = resolveStatusBarHeight(context) + dp(context, 8f)
+                            runCatching { wm.updateViewLayout(card, lp) }
+                            updateSplitPaneWidths(card.context, defW, RuntimeSettingsHolder.current)
+                            gripView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        lastTapAtMs = now
+                    }
+                    true
+                }
+
+                else -> false
+            }
+        }
+    }
+
+    private fun updateSplitPaneWidths(ctx: Context, cardW: Int, settings: ModuleSettings) {
+        val hideLyrics = YouTubeMusicSessionTracker.shouldHideLyricsPane(settings)
+        dividerView?.visibility = if (hideLyrics) View.GONE else View.VISIBLE
+        rightPane?.visibility = if (hideLyrics) View.GONE else View.VISIBLE
+
+        leftPane?.layoutParams?.let { lp ->
+            val targetW = if (hideLyrics) {
+                ViewGroup.LayoutParams.MATCH_PARENT
+            } else {
+                (cardW * settings.leftPaneFraction).roundToInt()
+                    .coerceIn(dp(ctx, 126f), (cardW - dp(ctx, 118f)).coerceAtLeast(dp(ctx, 126f)))
+            }
+            if (lp.width != targetW) {
+                lp.width = targetW
+                leftPane?.layoutParams = lp
+            }
+        }
+    }
+
     private fun applyStateToViews(settings: ModuleSettings) {
         val card = rootCard ?: return
         val ctx = card.context
 
-        // Update split width smoothly if user adjusts split ratio live
+        // Update split width smoothly (and collapse lyrics pane if hidden/unavailable)
         val cardW = windowParams?.width ?: card.width
         if (cardW > 0) {
-            val leftW = (cardW * settings.leftPaneFraction).roundToInt()
-                .coerceIn(dp(ctx, 134f), cardW - dp(ctx, 140f))
-            leftPane?.layoutParams?.let { lp ->
-                if (lp.width != leftW) {
-                    lp.width = leftW
-                    leftPane?.layoutParams = lp
-                }
-            }
+            updateSplitPaneWidths(ctx, cardW, settings)
         }
 
-        // Theme backdrop
+        // Theme backdrop + custom opacity + custom outer border
         val effectivePalette = when (settings.expandedThemeStyle) {
             ExpandedThemeStyle.YTM_PURE_DARK -> YtmCardPalette.PURE_DARK
             ExpandedThemeStyle.HYPEROS_NATIVE -> YtmCardPalette(
@@ -579,6 +780,29 @@ internal object PinnedFloatingIslandOverlay {
             ExpandedThemeStyle.YTM_DYNAMIC -> currentPalette
         }
         backdropView?.setPalette(effectivePalette, animate = true)
+        backdropView?.alpha = IslandStyleHelper.resolveBgAlpha(settings)
+        card.invalidateOutline()
+
+        rimBorderView?.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(ctx, settings.islandCornerRadiusDp.toFloat()).toFloat()
+            setColor(Color.TRANSPARENT)
+            if (settings.islandBorderWidthDp > 0.05f) {
+                val strokePx = dp(ctx, settings.islandBorderWidthDp).coerceAtLeast(1)
+                setStroke(strokePx, IslandStyleHelper.resolveBorderColor(settings, effectivePalette.accent))
+            } else {
+                setStroke(dp(ctx, 1f).coerceAtLeast(1), 0x28FFFFFF)
+            }
+        }
+        resizeGripView?.setAccentColor(effectivePalette.accent)
+
+        val manuallyHidden = YouTubeMusicSessionTracker.isLyricsManuallyHiddenForCurrentTrack
+        val hideBtnVisible = settings.showHideLyricsButton || manuallyHidden
+        lyricsHideBtn?.apply {
+            visibility = if (hideBtnVisible) View.VISIBLE else View.GONE
+            text = if (manuallyHidden) "♪" else "✕"
+            setTextColor(if (manuallyHidden) effectivePalette.accent else 0xB8FFFFFF.toInt())
+        }
 
         // Track metadata & artwork
         val track = YouTubeMusicSessionTracker.currentTrack
@@ -664,7 +888,7 @@ internal object PinnedFloatingIslandOverlay {
 
             override fun onLyricsStateChanged(state: LyricsState) {
                 if (!isShowing) return
-                lyricsView?.updateLyricsState(state)
+                updateVisuals(settings = RuntimeSettingsHolder.current)
             }
 
             override fun onPlaybackStateChanged(isPlaying: Boolean, positionMs: Long, speed: Float) {
@@ -689,6 +913,7 @@ internal object PinnedFloatingIslandOverlay {
 
     private fun clearViewRefs() {
         backdropView = null
+        rimBorderView = null
         leftPane = null
         dividerView = null
         rightPane = null
@@ -703,6 +928,42 @@ internal object PinnedFloatingIslandOverlay {
         nextBtn = null
         lyricsView = null
         pinToggleView = null
+        lyricsHideBtn = null
+        resizeGripView = null
+    }
+
+    private class ResizeGripView(context: Context) : View(context) {
+        private var accentColor: Int = 0xFFFF0033.toInt()
+        private var active: Boolean = false
+        private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 1.6f * context.resources.displayMetrics.density
+            color = 0x66FFFFFF
+        }
+
+        fun setAccentColor(color: Int) {
+            accentColor = color
+            if (active) {
+                linePaint.color = accentColor
+                invalidate()
+            }
+        }
+
+        fun setActive(isActive: Boolean) {
+            active = isActive
+            linePaint.color = if (isActive) accentColor else 0x66FFFFFF
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val pad = w * 0.22f
+            canvas.drawLine(w * 0.45f, h - pad, w - pad, h * 0.45f, linePaint)
+            canvas.drawLine(w * 0.68f, h - pad, w - pad, h * 0.68f, linePaint)
+        }
     }
 
     private fun resolveStatusBarHeight(context: Context): Int {

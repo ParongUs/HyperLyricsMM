@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -19,6 +20,7 @@ import com.hyperlyrics.mm.common.ExpandedThemeStyle
 import com.hyperlyrics.mm.common.ModuleLogger
 import com.hyperlyrics.mm.common.ModuleSettings
 import com.hyperlyrics.mm.lyrics.model.LyricsState
+import com.hyperlyrics.mm.xposed.session.YouTubeMusicSessionTracker
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -48,9 +50,11 @@ internal object ExpandedYtmSplitLayout {
     private const val SIDE_END = 7
 
     private const val TAG_BACKDROP = "hyperlyrics_mm_ytm_backdrop"
+    private const val TAG_BORDER = "hyperlyrics_mm_ytm_border"
     private const val TAG_DIVIDER = "hyperlyrics_mm_ytm_divider"
     private const val TAG_LYRICS = "hyperlyrics_mm_ytm_lyrics"
     private const val TAG_PIN_TOGGLE = "hyperlyrics_mm_ytm_pin_toggle"
+    private const val TAG_LYRICS_HIDE = "hyperlyrics_mm_ytm_lyrics_hide"
 
     private val playerStates = Collections.synchronizedMap(WeakHashMap<ViewGroup, PlayerState>())
     private val constraintApis = Collections.synchronizedMap(WeakHashMap<ClassLoader, ConstraintApi>())
@@ -144,21 +148,53 @@ internal object ExpandedYtmSplitLayout {
         val leftPanePx = (cardWidthPx * settings.leftPaneFraction).roundToInt()
             .coerceIn(dp(player.context, 134f), cardWidthPx - dp(player.context, 140f))
 
-        // 1. Ensure backdrop, divider, FlowingLyricsView, and quick Pin toggle exist in player
+        // 1. Ensure backdrop, border overlay, divider, FlowingLyricsView, hide toggle, and Pin toggle exist
         val backdrop = ensureBackdropView(player, api, state)
+        val borderView = ensureBorderView(player, api, state)
         val divider = ensureDividerView(player, api, state)
         val lyricsView = ensureLyricsView(player, api, state)
         val pinToggle = ensurePinToggleView(player, api, state)
+        val lyricsHide = ensureLyricsHideView(player, api, state)
 
-        // 2. Apply YouTube Music theme backdrop vs HyperOS native glass
+        val hideLyrics = YouTubeMusicSessionTracker.shouldHideLyricsPane(settings, lyricsState)
+        val manuallyHidden = YouTubeMusicSessionTracker.isLyricsManuallyHiddenForCurrentTrack
+
+        // 2. Apply YouTube Music theme backdrop + opacity + optional outer border
         val useYtmBackdrop = settings.expandedThemeStyle != ExpandedThemeStyle.HYPEROS_NATIVE
         if (useYtmBackdrop) {
             backdrop.visibility = View.VISIBLE
+            backdrop.alpha = IslandStyleHelper.resolveBgAlpha(settings)
             backdrop.setPalette(palette, animate = state.ytmActive)
             views.mediaBgView?.alpha = 0f
         } else {
             backdrop.visibility = View.GONE
             views.mediaBgView?.alpha = state.origMediaBgAlpha
+        }
+
+        applyCustomBorder(borderView, player.context, settings, palette.accent)
+
+        // If user hid lyrics (wrong lyrics) OR hideLyricsWhenUnavailable is active, show full-width player cleanly
+        if (hideLyrics) {
+            divider.visibility = View.GONE
+            lyricsView.visibility = View.GONE
+            api.applyTo(state.nativeConstraintSet, player)
+            val showPinToggle = settings.showPinButtonOnIsland || isPinned
+            updatePinToggleLayout(pinToggle, api, player.context)
+            pinToggle.visibility = if (showPinToggle) View.VISIBLE else View.GONE
+            pinToggle.onPinToggleRequested = onPinToggleRequested
+            pinToggle.updateState(isPinned = isPinned, accentColor = palette.accent)
+            pinToggle.bringToFront()
+
+            updateLyricsHideLayout(lyricsHide, api, player.context, showPinToggle)
+            lyricsHide.visibility = if (manuallyHidden) View.VISIBLE else View.GONE
+            lyricsHide.text = "♪"
+            lyricsHide.setTextColor(palette.accent)
+            lyricsHide.bringToFront()
+            borderView.bringToFront()
+
+            state.ytmActive = true
+            state.lastLyricsHidden = true
+            return
         }
 
         // Determine if 4th Like button actually has an icon & is visible (avoids off-center 3-button row!)
@@ -264,7 +300,7 @@ internal object ExpandedYtmSplitLayout {
         lyricsView.updateLyricsState(lyricsState)
         lyricsView.updatePlaybackState(isPlaying)
 
-        // 8. Optional 1-tap Pin toggle badge in top-right corner (always shown while pinned so user can unpin)
+        // 8. Optional 1-tap Pin toggle badge & Hide-Lyrics button in top-right corner
         val showPinToggle = settings.showPinButtonOnIsland || isPinned
         updatePinToggleLayout(pinToggle, api, player.context)
         pinToggle.visibility = if (showPinToggle) View.VISIBLE else View.GONE
@@ -272,7 +308,15 @@ internal object ExpandedYtmSplitLayout {
         pinToggle.updateState(isPinned = isPinned, accentColor = palette.accent)
         pinToggle.bringToFront()
 
+        updateLyricsHideLayout(lyricsHide, api, player.context, showPinToggle)
+        lyricsHide.visibility = if (settings.showHideLyricsButton) View.VISIBLE else View.GONE
+        lyricsHide.text = "✕"
+        lyricsHide.setTextColor(0xB8FFFFFF.toInt())
+        lyricsHide.bringToFront()
+        borderView.bringToFront()
+
         state.ytmActive = true
+        state.lastLyricsHidden = false
         state.lastLeftPanePx = leftPanePx
         state.lastHasRealLikeAction = hasRealLikeAction
 
@@ -311,9 +355,13 @@ internal object ExpandedYtmSplitLayout {
         isPlaying: Boolean,
         settings: ModuleSettings,
         palette: YtmCardPalette
-    ) {
-        val state = synchronized(playerStates) { playerStates[player] } ?: return
-        if (!state.ytmActive) return
+    ): Boolean {
+        val state = synchronized(playerStates) { playerStates[player] } ?: return false
+        if (!state.ytmActive) return false
+        val hideNow = YouTubeMusicSessionTracker.shouldHideLyricsPane(settings, lyricsState)
+        if (hideNow != state.lastLyricsHidden) {
+            return true // caller should trigger full layout refresh
+        }
         state.lyricsView?.apply {
             updateStyle(
                 fontSizeSp = settings.expandedFontSizeSp,
@@ -325,6 +373,7 @@ internal object ExpandedYtmSplitLayout {
             updateLyricsState(lyricsState)
             updatePlaybackState(isPlaying)
         }
+        return false
     }
 
     fun updatePinStateOnly(
@@ -348,9 +397,11 @@ internal object ExpandedYtmSplitLayout {
 
         val api = player.javaClass.classLoader?.let(::resolveConstraintApi)
         state.backdropView?.visibility = View.GONE
+        state.borderView?.visibility = View.GONE
         state.dividerView?.visibility = View.GONE
         state.lyricsView?.visibility = View.GONE
         state.pinToggleView?.visibility = View.GONE
+        state.lyricsHideView?.visibility = View.GONE
 
         views.mediaBgView?.alpha = state.origMediaBgAlpha
         views.appIcon?.visibility = state.origAppIconVisibility
@@ -672,6 +723,89 @@ internal object ExpandedYtmSplitLayout {
         return view
     }
 
+    private fun ensureBorderView(
+        player: ViewGroup,
+        api: ConstraintApi,
+        state: PlayerState
+    ): View {
+        state.borderView?.takeIf { it.parent === player }?.let { return it }
+        player.findViewWithTag<View>(TAG_BORDER)?.let {
+            state.borderView = it
+            return it
+        }
+        val view = View(player.context).apply {
+            id = View.generateViewId()
+            tag = TAG_BORDER
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            elevation = dp(player.context, 5f).toFloat()
+        }
+        player.addView(view, api.createMatchParentParams())
+        state.borderView = view
+        return view
+    }
+
+    private fun applyCustomBorder(view: View, context: Context, settings: ModuleSettings, accentColor: Int) {
+        if (settings.islandBorderWidthDp <= 0.05f) {
+            view.visibility = View.GONE
+            return
+        }
+        view.visibility = View.VISIBLE
+        val strokePx = dp(context, settings.islandBorderWidthDp).coerceAtLeast(1)
+        val radiusPx = dp(context, settings.islandCornerRadiusDp.toFloat()).toFloat()
+        view.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setColor(Color.TRANSPARENT)
+            setStroke(strokePx, IslandStyleHelper.resolveBorderColor(settings, accentColor))
+        }
+    }
+
+    private fun ensureLyricsHideView(
+        player: ViewGroup,
+        api: ConstraintApi,
+        state: PlayerState
+    ): TextView {
+        state.lyricsHideView?.takeIf { it.parent === player }?.let { return it }
+        (player.findViewWithTag<View>(TAG_LYRICS_HIDE) as? TextView)?.let {
+            state.lyricsHideView = it
+            return it
+        }
+        val sizePx = dp(player.context, 22f)
+        val view = TextView(player.context).apply {
+            id = View.generateViewId()
+            tag = TAG_LYRICS_HIDE
+            text = "✕"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(0xB8FFFFFF.toInt())
+            gravity = Gravity.CENTER
+            elevation = dp(player.context, 4f).toFloat()
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x36000000)
+                setStroke(dp(player.context, 0.8f).coerceAtLeast(1), 0x33FFFFFF)
+            }
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                YouTubeMusicSessionTracker.toggleLyricsManuallyHidden()
+            }
+        }
+        player.addView(view, api.createLayoutParams(sizePx, sizePx))
+        state.lyricsHideView = view
+        return view
+    }
+
+    private fun updateLyricsHideLayout(hideView: View, api: ConstraintApi, context: Context, pinVisible: Boolean) {
+        val sizePx = dp(context, 22f)
+        val lp = api.createLayoutParams(sizePx, sizePx)
+        api.setConstraints(lp, endToEnd = 0, topToTop = 0)
+        lp.marginEnd = dp(context, if (pinVisible) 38f else 9f)
+        lp.topMargin = dp(context, 9f)
+        hideView.layoutParams = lp
+    }
+
     private fun updatePinToggleLayout(pinToggle: View, api: ConstraintApi, context: Context) {
         val sizePx = dp(context, 24f)
         val lp = api.createLayoutParams(sizePx, sizePx)
@@ -748,13 +882,16 @@ internal object ExpandedYtmSplitLayout {
         val origSeekBarPadBottom: Int
     ) {
         var ytmActive: Boolean = false
+        var lastLyricsHidden: Boolean = false
         var lastLeftPanePx: Int = 0
         var lastHasRealLikeAction: Boolean = false
         var layoutListenerAttached: Boolean = false
         var backdropView: YtmAmbientBackdropView? = null
+        var borderView: View? = null
         var dividerView: View? = null
         var lyricsView: FlowingLyricsView? = null
         var pinToggleView: IslandPinToggleView? = null
+        var lyricsHideView: TextView? = null
         val origSeamlessTextVisibilities = WeakHashMap<TextView, Int>()
 
         companion object {

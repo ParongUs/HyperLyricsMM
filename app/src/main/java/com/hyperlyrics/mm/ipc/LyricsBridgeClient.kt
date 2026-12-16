@@ -5,6 +5,7 @@ import android.os.Bundle
 import com.hyperlyrics.mm.common.AccentColorMode
 import com.hyperlyrics.mm.common.AppLanguage
 import com.hyperlyrics.mm.common.ExpandedThemeStyle
+import com.hyperlyrics.mm.common.IslandBorderColorMode
 import com.hyperlyrics.mm.common.MinimalLyricSlot
 import com.hyperlyrics.mm.common.ModuleConfig
 import com.hyperlyrics.mm.common.ModuleLogger
@@ -124,6 +125,22 @@ object LyricsBridgeClient {
         }
     }
 
+    fun setScreenOffLyricsEnabled(context: Context, enabled: Boolean) {
+        runCatching {
+            val extras = Bundle().apply {
+                putBoolean(LyricsBridgeProvider.EXTRA_ENABLED, enabled)
+            }
+            context.contentResolver.call(
+                LyricsBridgeProvider.AUTHORITY_URI,
+                LyricsBridgeProvider.METHOD_SET_SCREEN_OFF_ENABLED,
+                null,
+                extras
+            )
+        }.onFailure { error ->
+            ModuleLogger.d(TAG, "setScreenOffLyricsEnabled skipped: ${error.message}")
+        }
+    }
+
     fun fetchSettingsFallback(context: Context): ModuleSettings? {
         return runCatching {
             val reply = context.contentResolver.call(
@@ -152,6 +169,16 @@ object LyricsBridgeClient {
                 showLikeButton = reply.getBoolean(ModuleConfig.KEY_SHOW_LIKE_BUTTON, true),
                 tapLyricToSeek = reply.getBoolean(ModuleConfig.KEY_TAP_LYRIC_TO_SEEK, true),
                 showInterludeDots = reply.getBoolean(ModuleConfig.KEY_SHOW_INTERLUDE_DOTS, true),
+                islandBorderWidthDp = reply.getFloat(ModuleConfig.KEY_ISLAND_BORDER_WIDTH_DP, 0.0f).coerceIn(0f, 3.0f),
+                islandBorderColorMode = IslandBorderColorMode.fromId(
+                    reply.getInt(ModuleConfig.KEY_ISLAND_BORDER_COLOR_MODE, IslandBorderColorMode.DYNAMIC.id)
+                ),
+                islandBorderOpacityPercent = reply.getInt(ModuleConfig.KEY_ISLAND_BORDER_OPACITY_PERCENT, 75).coerceIn(15, 100),
+                islandCornerRadiusDp = reply.getInt(ModuleConfig.KEY_ISLAND_CORNER_RADIUS_DP, 26).coerceIn(14, 36),
+                islandBgOpacityPercent = reply.getInt(ModuleConfig.KEY_ISLAND_BG_OPACITY_PERCENT, 100).coerceIn(65, 100),
+                lockscreenLyricsEnabled = reply.getBoolean(ModuleConfig.KEY_LOCKSCREEN_LYRICS_ENABLED, true),
+                hideLyricsWhenUnavailable = reply.getBoolean(ModuleConfig.KEY_HIDE_LYRICS_WHEN_UNAVAILABLE, false),
+                showHideLyricsButton = reply.getBoolean(ModuleConfig.KEY_SHOW_HIDE_LYRICS_BUTTON, true),
                 minimalLyricsEnabled = reply.getBoolean(ModuleConfig.KEY_MINIMAL_LYRICS_ENABLED, true),
                 minimalSlot = MinimalLyricSlot.fromId(
                     reply.getInt(ModuleConfig.KEY_MINIMAL_SLOT, MinimalLyricSlot.RIGHT.id)

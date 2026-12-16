@@ -245,15 +245,22 @@ object ExpandedIslandCoordinator {
                 val pkg = api.getPackageName(binder, null)
                 if (!ModuleConfig.isTargetMusicPackage(pkg, settings)) return@forEach
                 val palette = binderPalettes[binder] ?: YtmCardPalette.DEFAULT_DYNAMIC
+                var needsFullLayoutRefresh = false
                 api.getHolders(binder).forEach { holder ->
                     val player = api.getPlayer(holder) ?: return@forEach
-                    ExpandedYtmSplitLayout.updateLiveLyricsOnly(
-                        player = player,
-                        lyricsState = lyricsState,
-                        isPlaying = playing,
-                        settings = settings,
-                        palette = palette
-                    )
+                    if (ExpandedYtmSplitLayout.updateLiveLyricsOnly(
+                            player = player,
+                            lyricsState = lyricsState,
+                            isPlaying = playing,
+                            settings = settings,
+                            palette = palette
+                        )
+                    ) {
+                        needsFullLayoutRefresh = true
+                    }
+                }
+                if (needsFullLayoutRefresh) {
+                    applyOrRestoreBinder(binder, explicitMediaData = null, refreshPalette = false)
                 }
             }
         }

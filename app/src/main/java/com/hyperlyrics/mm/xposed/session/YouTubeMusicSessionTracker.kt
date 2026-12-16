@@ -224,6 +224,32 @@ object YouTubeMusicSessionTracker {
         listeners.remove(listener)
     }
 
+    @Volatile
+    var isLyricsManuallyHiddenForCurrentTrack: Boolean = false
+        private set
+
+    fun toggleLyricsManuallyHidden(): Boolean {
+        val next = !isLyricsManuallyHiddenForCurrentTrack
+        isLyricsManuallyHiddenForCurrentTrack = next
+        notifyLyricsChanged(currentLyricsState)
+        return next
+    }
+
+    fun setLyricsManuallyHidden(hidden: Boolean) {
+        if (isLyricsManuallyHiddenForCurrentTrack == hidden) return
+        isLyricsManuallyHiddenForCurrentTrack = hidden
+        notifyLyricsChanged(currentLyricsState)
+    }
+
+    fun shouldHideLyricsPane(
+        settings: com.hyperlyrics.mm.common.ModuleSettings,
+        state: LyricsState = currentLyricsState
+    ): Boolean {
+        if (isLyricsManuallyHiddenForCurrentTrack) return true
+        if (settings.hideLyricsWhenUnavailable && state is LyricsState.Unavailable) return true
+        return false
+    }
+
     fun currentPositionMs(): Long {
         val base = anchorPositionMs
         if (!isPlaying) return base.coerceAtLeast(0L)
@@ -299,9 +325,36 @@ object YouTubeMusicSessionTracker {
         if (lyricsReceiverRegistered) return
         lyricsReceiverRegistered = true
         runCatching {
+            val filter = IntentFilter().apply {
+                addAction(ModuleConfig.ACTION_LYRICS_UPDATED)
+                addAction(ModuleConfig.ACTION_YTM_VIDEO_ID_REPORTED)
+            }
             ctx.registerReceiver(
                 object : BroadcastReceiver() {
                     override fun onReceive(context: Context?, intent: Intent?) {
+                        if (intent?.action == ModuleConfig.ACTION_YTM_VIDEO_ID_REPORTED) {
+                            val vid = intent.getStringExtra(LyricsBridgeProvider.EXTRA_VIDEO_ID)?.trim()
+                            val t = intent.getStringExtra(LyricsBridgeProvider.EXTRA_TITLE)?.trim().orEmpty()
+                            val a = intent.getStringExtra(LyricsBridgeProvider.EXTRA_ARTIST)?.trim().orEmpty()
+                            if (YouTubeMusicInnertubeClient.isValidVideoId(vid) && vid != null) {
+                                fetchExecutor.execute {
+                                    LyricsBridgeClient.reportVideoId(ctx, vid, t, a)
+                                }
+                                val cur = currentTrack
+                                if (cur != null && cur.videoId.isNullOrBlank() &&
+                                    ModuleConfig.isYouTubeMusicPackage(cur.packageName) &&
+                                    (t.isBlank() || t.equals(cur.title, ignoreCase = true))
+                                ) {
+                                    val enriched = cur.copy(videoId = vid)
+                                    currentTrack = enriched
+                                    if (currentLyricsState !is LyricsState.Ready) {
+                                        requestLyricsFetch(enriched, forceRefresh = false)
+                                    }
+                                }
+                            }
+                            return
+                        }
+
                         val track = currentTrack
                         val directJson = intent?.getStringExtra(LyricsBridgeProvider.EXTRA_LYRICS_JSON)
                         if (!directJson.isNullOrBlank()) {
@@ -309,6 +362,10 @@ object YouTubeMusicSessionTracker {
                                 broadcastJson.decodeFromString<TrackLyrics>(directJson)
                             }.getOrNull()
                             if (decoded != null && decoded.hasVocalLines) {
+                                // Persist to SQLite via SystemUI (SystemUI has full visibility to LyricsBridgeProvider)
+                                fetchExecutor.execute {
+                                    LyricsBridgeClient.reportPinnedTrackLyrics(ctx, decoded)
+                                }
                                 val decodedKey = "${decoded.title.lowercase()}|${decoded.artist.lowercase()}"
                                 synchronized(memoryCache) {
                                     val existing = memoryCache[decodedKey]
@@ -338,7 +395,7 @@ object YouTubeMusicSessionTracker {
                         requestLyricsFetch(track, forceRefresh = false)
                     }
                 },
-                IntentFilter(ModuleConfig.ACTION_LYRICS_UPDATED),
+                filter,
                 Context.RECEIVER_EXPORTED
             )
         }
@@ -450,6 +507,7 @@ object YouTubeMusicSessionTracker {
         }
 
         currentTrack = incoming
+        isLyricsManuallyHiddenForCurrentTrack = false
         notifyTrackChanged(incoming)
         requestLyricsFetch(incoming, forceRefresh = false)
     }
@@ -505,6 +563,24 @@ object YouTubeMusicSessionTracker {
                 )
             } else {
                 null
+            }
+
+            // Tier 1.5: If YTM track missed cache, ping YTM process directly to extract from local offline DBs
+            if ((fetched == null || !fetched.hasVocalLines) &&
+                ctx != null &&
+                ModuleConfig.isYouTubeMusicPackage(track.packageName)
+            ) {
+                runCatching {
+                    val ping = Intent(ModuleConfig.ACTION_REQUEST_YTM_OFFLINE_TRACK_LYRICS).apply {
+                        putExtra(LyricsBridgeProvider.EXTRA_TITLE, track.title)
+                        putExtra(LyricsBridgeProvider.EXTRA_ARTIST, track.artist)
+                        if (!track.videoId.isNullOrBlank()) {
+                            putExtra(LyricsBridgeProvider.EXTRA_VIDEO_ID, track.videoId)
+                        }
+                        putExtra(LyricsBridgeProvider.EXTRA_DURATION_MS, track.durationMs)
+                    }
+                    ctx.sendBroadcast(ping)
+                }
             }
 
             // Tier 2: Direct SystemUI fallback (resilient if HyperOS blocks IPC)

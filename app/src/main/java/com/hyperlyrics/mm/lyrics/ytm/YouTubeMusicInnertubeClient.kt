@@ -1,6 +1,7 @@
 package com.hyperlyrics.mm.lyrics.ytm
 
 import com.hyperlyrics.mm.common.ModuleLogger
+import com.hyperlyrics.mm.lyrics.LyricsMatchValidator
 import com.hyperlyrics.mm.lyrics.model.LyricLine
 import com.hyperlyrics.mm.lyrics.model.TrackLyrics
 import okhttp3.MediaType.Companion.toMediaType
@@ -91,7 +92,7 @@ class YouTubeMusicInnertubeClient(
         var staticFallback: TrackLyrics? = null
         val triedVideoIds = HashSet<String>()
 
-        for (candidate in songCandidates.take(4)) {
+        for (candidate in songCandidates.filter { it.score >= MIN_ACCEPT_SCORE }.take(4)) {
             if (!triedVideoIds.add(candidate.videoId)) continue
             val resolvedTitle = if (rawArtist.isEmpty() && candidate.title.isNotBlank()) {
                 candidate.title
@@ -121,7 +122,7 @@ class YouTubeMusicInnertubeClient(
             expectedDurationMs = durationMs
         ).filter { it.videoId !in triedVideoIds }
 
-        for (candidate in broadCandidates.take(3)) {
+        for (candidate in broadCandidates.filter { it.score >= MIN_ACCEPT_SCORE }.take(3)) {
             if (!triedVideoIds.add(candidate.videoId)) continue
             val resolvedTitle = if (rawArtist.isEmpty() && candidate.title.isNotBlank()) {
                 candidate.title
@@ -152,10 +153,17 @@ class YouTubeMusicInnertubeClient(
         return extractLyricsBrowseId(nextJson)
     }
 
-    fun findTopVideoId(query: String): String? {
+    fun findTopVideoId(
+        query: String,
+        expectedTitle: String = query,
+        expectedArtist: String = "",
+        expectedDurationMs: Long = 0L
+    ): String? {
         val clean = query.trim()
         if (clean.isEmpty()) return null
-        return searchCandidates(clean, null, clean, "", "", 0L).firstOrNull()?.videoId
+        return searchCandidates(clean, null, expectedTitle, expectedArtist, "", expectedDurationMs)
+            .firstOrNull { it.score >= MIN_ACCEPT_SCORE }
+            ?.videoId
     }
 
     private fun searchCandidates(
@@ -221,6 +229,7 @@ class YouTubeMusicInnertubeClient(
 
     companion object {
         private const val TAG = "YtmInnertube"
+        private const val MIN_ACCEPT_SCORE = 42.0
         private const val CLIENT_NAME = "ANDROID_MUSIC"
         private const val CLIENT_ID = "21"
         private const val CLIENT_VERSION = "7.29.52"
@@ -557,48 +566,20 @@ class YouTubeMusicInnertubeClient(
             expectedAlbum: String,
             expectedDurationMs: Long
         ): Double {
-            var score = 0.0
-            val normCandTitle = normalizeForMatch(candidateTitle)
-            val normExpTitle = normalizeForMatch(expectedTitle)
-            val normCandSub = normalizeForMatch(candidateSubtitle)
-            val normExpArtist = normalizeForMatch(expectedArtist)
-
-            if (normExpTitle.isNotEmpty() && normCandTitle.isNotEmpty()) {
-                // When user enters combined "Artist Song" in single query box (expectedArtist empty),
-                // compare against combined candidate title + subtitle too
-                if (normExpArtist.isEmpty()) {
-                    val combined = "$normCandTitle $normCandSub".trim()
-                    score += tokenOverlap(combined, normExpTitle) * 45.0
-                }
-                when {
-                    normCandTitle == normExpTitle -> score += 50.0
-                    normCandTitle.contains(normExpTitle) || normExpTitle.contains(normCandTitle) -> score += 32.0
-                    else -> score += tokenOverlap(normCandTitle, normExpTitle) * 28.0
-                }
-            }
-
-            if (normExpArtist.isNotEmpty() && normCandSub.isNotEmpty()) {
-                when {
-                    normCandSub.contains(normExpArtist) -> score += 30.0
-                    else -> score += tokenOverlap(normCandSub, normExpArtist) * 25.0
-                }
-            }
-
-            val normAlbum = normalizeForMatch(expectedAlbum)
-            if (normAlbum.isNotEmpty() && normCandSub.contains(normAlbum)) {
+            val eval = LyricsMatchValidator.evaluate(
+                expectedTitle = expectedTitle,
+                expectedArtist = expectedArtist,
+                expectedDurationMs = expectedDurationMs,
+                candidateTitle = candidateTitle,
+                candidateArtistOrSubtitle = candidateSubtitle,
+                candidateDurationMs = candidateDurationMs
+            )
+            var score = if (eval.accepted) eval.score else (eval.score.coerceAtMost(20.0) - 40.0)
+            val normAlbum = LyricsMatchValidator.normalize(expectedAlbum)
+            val normCandSub = LyricsMatchValidator.normalize(candidateSubtitle)
+            if (eval.accepted && normAlbum.isNotEmpty() && normCandSub.contains(normAlbum)) {
                 score += 8.0
             }
-
-            if (expectedDurationMs > 0L && candidateDurationMs > 0L) {
-                val diffMs = abs(expectedDurationMs - candidateDurationMs)
-                score += when {
-                    diffMs <= 2_500L -> 22.0
-                    diffMs <= 6_000L -> 12.0
-                    diffMs <= 15_000L -> 3.0
-                    else -> -12.0
-                }
-            }
-
             return score
         }
 

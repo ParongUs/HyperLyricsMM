@@ -115,14 +115,16 @@ object YouTubeMusicOfflineExtractor {
         for (child in children) {
             if (child.isDirectory) {
                 val lower = child.name.lowercase()
-                if (lower.contains("offline") || lower.contains("entity") ||
-                    lower.contains("music") || lower.contains("database") || lower.contains("store")
+                if (lower != "cache" && lower != "code_cache" && lower != "webview" &&
+                    lower != "cronet" && !lower.contains("exo") && !lower.contains("image") &&
+                    !lower.contains("glide") && !lower.contains("crash") && !lower.contains("log")
                 ) {
                     collectSqliteFilesInDir(child, depth + 1, out)
                 }
             } else if (child.isFile && child.canRead() && child.length() > 4096L) {
                 val lower = child.name.lowercase()
-                if ((lower.endsWith(".db") || lower.endsWith(".sqlite") || lower.contains("entity")) &&
+                if ((lower.endsWith(".db") || lower.endsWith(".sqlite") ||
+                        lower.contains("entity") || lower.contains("offline")) &&
                     isCandidateDbName(lower)
                 ) {
                     out[child.absolutePath] = child
@@ -257,59 +259,68 @@ object YouTubeMusicOfflineExtractor {
                 val blobCols = cols.filter {
                     val l = it.lowercase()
                     l.contains("entity") || l.contains("data") || l.contains("blob") ||
-                        l.contains("proto") || l.contains("payload") || l.contains("value") || l.contains("lyric")
+                        l.contains("proto") || l.contains("payload") || l.contains("value") ||
+                        l.contains("lyric") || l.contains("bytes")
+                }.sortedBy { col ->
+                    val l = col.lowercase()
+                    when {
+                        l == "entity" || l == "value" || l == "blob" || l == "bytes" -> 0
+                        l.contains("proto") || l.contains("payload") || l.contains("lyric") -> 1
+                        l.contains("metadata") || l.contains("type") -> 3
+                        else -> 2
+                    }
                 }
                 if (keyCols.isEmpty() || blobCols.isEmpty()) continue
 
                 val keyCol = keyCols.first()
-                val blobCol = blobCols.first()
+                for (blobCol in blobCols.take(3)) {
+                    // 1. Key-targeted search (plaintext + all 3 Base64 alignment shifts of videoId & MPLY)
+                    if (keyPatterns.isNotEmpty()) {
+                        val whereClause = keyPatterns.joinToString(" OR ") { "\"$keyCol\" LIKE ?" }
+                        val whereArgs = keyPatterns.map { "%$it%" }.toTypedArray()
 
-                // 1. Key-targeted search (plaintext + all 3 Base64 alignment shifts of videoId & MPLY)
-                if (keyPatterns.isNotEmpty()) {
-                    val whereClause = keyPatterns.joinToString(" OR ") { "\"$keyCol\" LIKE ?" }
-                    val whereArgs = keyPatterns.map { "%$it%" }.toTypedArray()
-
-                    runCatching {
-                        db.rawQuery(
-                            "SELECT \"$keyCol\", \"$blobCol\" FROM \"$table\" WHERE ($whereClause) AND LENGTH(\"$blobCol\") BETWEEN 64 AND 500000 LIMIT 80",
-                            whereArgs
-                        ).use { cursor ->
-                            while (cursor.moveToNext()) {
-                                val rowKey = cursor.getString(0).orEmpty()
-                                val blob = runCatching { cursor.getBlob(1) }.getOrNull() ?: continue
-                                val parsed = parseCandidateBlob(blob, videoId, title, artist, durationMs)
-                                if (parsed != null && parsed.hasVocalLines) {
-                                    val keyMatchesVid = videoId != null && (
-                                        rowKey.contains(videoId) ||
-                                            keyPatterns.take(4).any { p -> rowKey.contains(p) } ||
-                                            containsSubarray(blob, videoId.toByteArray(Charsets.UTF_8))
-                                        )
-                                    if (parsed.isSynced && (videoId == null || keyMatchesVid)) {
-                                        return parsed
-                                    }
-                                    if (staticFallback == null && (videoId == null || keyMatchesVid)) {
-                                        staticFallback = parsed
+                        runCatching {
+                            db.rawQuery(
+                                "SELECT \"$keyCol\", \"$blobCol\" FROM \"$table\" WHERE ($whereClause) AND LENGTH(\"$blobCol\") BETWEEN 64 AND 600000 LIMIT 100",
+                                whereArgs
+                            ).use { cursor ->
+                                while (cursor.moveToNext()) {
+                                    val rowKey = cursor.getString(0).orEmpty()
+                                    val blob = runCatching { cursor.getBlob(1) }.getOrNull() ?: continue
+                                    val parsed = parseCandidateBlob(blob, videoId, title, artist, durationMs)
+                                    if (parsed != null && parsed.hasVocalLines) {
+                                        val keyMatchesVid = videoId != null && (
+                                            rowKey.contains(videoId) ||
+                                                keyPatterns.take(7).any { p -> rowKey.contains(p) } ||
+                                                containsSubarray(blob, videoId.toByteArray(Charsets.UTF_8))
+                                            )
+                                        if (parsed.isSynced && (videoId == null || keyMatchesVid)) {
+                                            return parsed
+                                        }
+                                        if (staticFallback == null && (videoId == null || keyMatchesVid)) {
+                                            staticFallback = parsed
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                // 2. Fallback BLOB search by videoId bytes inside entity blobs (catches opaque keys!)
-                if (!videoId.isNullOrBlank()) {
-                    val vidHex = videoId.toByteArray(Charsets.UTF_8).joinToString("") { "%02X".format(it) }
-                    runCatching {
-                        db.rawQuery(
-                            "SELECT \"$blobCol\" FROM \"$table\" WHERE LENGTH(\"$blobCol\") BETWEEN 200 AND 400000 AND INSTR(\"$blobCol\", X'$vidHex') > 0 LIMIT 25",
-                            null
-                        ).use { cursor ->
-                            while (cursor.moveToNext()) {
-                                val blob = runCatching { cursor.getBlob(0) }.getOrNull() ?: continue
-                                val parsed = parseCandidateBlob(blob, videoId, title, artist, durationMs)
-                                if (parsed != null && parsed.hasVocalLines) {
-                                    if (parsed.isSynced) return parsed
-                                    if (staticFallback == null) staticFallback = parsed
+                    // 2. Fallback BLOB search by videoId bytes inside entity blobs (catches opaque keys!)
+                    if (!videoId.isNullOrBlank()) {
+                        val vidHex = videoId.toByteArray(Charsets.UTF_8).joinToString("") { "%02X".format(it) }
+                        runCatching {
+                            db.rawQuery(
+                                "SELECT \"$blobCol\" FROM \"$table\" WHERE LENGTH(\"$blobCol\") BETWEEN 120 AND 600000 AND INSTR(\"$blobCol\", X'$vidHex') > 0 LIMIT 30",
+                                null
+                            ).use { cursor ->
+                                while (cursor.moveToNext()) {
+                                    val blob = runCatching { cursor.getBlob(0) }.getOrNull() ?: continue
+                                    val parsed = parseCandidateBlob(blob, videoId, title, artist, durationMs)
+                                    if (parsed != null && parsed.hasVocalLines) {
+                                        if (parsed.isSynced) return parsed
+                                        if (staticFallback == null) staticFallback = parsed
+                                    }
                                 }
                             }
                         }

@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -39,6 +40,11 @@ import com.hyperlyrics.mm.xposed.RuntimeSettingsHolder
 import com.hyperlyrics.mm.xposed.expanded.FlowingLyricsView
 import com.hyperlyrics.mm.xposed.expanded.PinnedFloatingIslandOverlay
 import com.hyperlyrics.mm.xposed.session.YouTubeMusicSessionTracker
+import io.github.libxposed.api.XposedInterface.Chain
+import io.github.libxposed.api.XposedInterface.Hooker
+import io.github.libxposed.api.XposedModule
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
@@ -60,11 +66,26 @@ object ScreenOffLyricsController {
     private const val TYPE_STATUS_BAR_ADDITIONAL = 2041
     private const val TYPE_NAVIGATION_BAR_PANEL = 2024
     private const val TYPE_KEYGUARD_DIALOG = 2009
+    private const val TYPE_APPLICATION_OVERLAY = 2038
     private const val TYPE_VOLUME_OVERLAY = 2020
     private const val BURN_IN_SHIFT_INTERVAL_MS = 45_000L
+    private const val CONTROLS_AUTO_HIDE_DELAY_MS = 3_000L
+
+    private val FOD_VIEW_CLASSES = listOf(
+        "com.android.keyguard.fod.MiuiGxzwIconView",
+        "com.android.keyguard.fod.MiuiGxzwOverlayView",
+        "com.android.keyguard.fod.MiuiGxzwAnimView",
+        "com.android.systemui.biometrics.UdfpsView"
+    )
 
     private val started = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val hookedFodLoaders = Collections.synchronizedSet(
+        Collections.newSetFromMap(WeakHashMap<ClassLoader, Boolean>())
+    )
+    private val hiddenFingerprintViews = Collections.synchronizedMap(
+        WeakHashMap<View, Pair<Int, Float>>()
+    )
 
     @Volatile
     var isShowing: Boolean = false
@@ -82,6 +103,16 @@ object ScreenOffLyricsController {
     @Volatile
     private var isPocketCovered: Boolean = false
 
+    @Volatile
+    private var disabledFromOverlay: Boolean = false
+
+    private val proximitySleepRunnable = Runnable {
+        if (isShowing && isPocketCovered) {
+            ModuleLogger.i(TAG, "Sustained pocket/proximity covered -> dismissing screen-off lyrics and sleeping")
+            dismissAndSleep()
+        }
+    }
+
     private var windowManager: WindowManager? = null
     private var windowParams: WindowManager.LayoutParams? = null
     private var rootOverlay: FrameLayout? = null
@@ -90,6 +121,7 @@ object ScreenOffLyricsController {
     private var artistView: TextView? = null
     private var lyricsView: FlowingLyricsView? = null
     private var hintView: TextView? = null
+    private var actionRowView: LinearLayout? = null
 
     private var sensorManager: SensorManager? = null
     private var proximitySensor: Sensor? = null
@@ -103,9 +135,12 @@ object ScreenOffLyricsController {
             val threshold = minOf(sensor.maximumRange, 3f)
             val near = dist < threshold
             isPocketCovered = near
+            mainHandler.removeCallbacks(proximitySleepRunnable)
             if (near && isShowing) {
-                ModuleLogger.i(TAG, "Pocket/proximity covered -> dismissing screen-off lyrics and sleeping")
-                dismissAndSleep()
+                val sinceActivation = SystemClock.elapsedRealtime() - activatedAtElapsedMs
+                if (sinceActivation >= ScreenOffLyricsPolicy.PROXIMITY_STARTUP_GRACE_MS) {
+                    mainHandler.postDelayed(proximitySleepRunnable, ScreenOffLyricsPolicy.PROXIMITY_SUSTAINED_NEAR_MS)
+                }
             }
         }
 
@@ -142,10 +177,68 @@ object ScreenOffLyricsController {
         }
     }
 
+    private val hideControlsRunnable = Runnable {
+        if (!isShowing) return@Runnable
+        hintView?.animate()?.cancel()
+        hintView?.animate()?.alpha(0f)?.setDuration(600L)?.withEndAction {
+            hintView?.visibility = View.INVISIBLE
+        }?.start()
+        actionRowView?.animate()?.cancel()
+        actionRowView?.animate()?.alpha(0f)?.setDuration(600L)?.withEndAction {
+            actionRowView?.visibility = View.INVISIBLE
+        }?.start()
+    }
+
+    private val rehideFingerprintRunnable = Runnable {
+        if (isShowing) hideFingerprintWindows()
+    }
+
     private val wakeRunnable = Runnable {
         val ctx = appContext ?: return@Runnable
         if (!isShowing) return@Runnable
+        hideFingerprintWindows()
         wakeDisplayQuietly(ctx)
+        // HyperOS tries to re-show gxzw_touch right as Keyguard wakes -> suppress immediately
+        mainHandler.postDelayed(rehideFingerprintRunnable, 80L)
+        mainHandler.postDelayed(rehideFingerprintRunnable, 280L)
+        mainHandler.postDelayed(rehideFingerprintRunnable, 650L)
+    }
+
+    /**
+     * Hooks Xiaomi HyperOS's under-display optical fingerprint views (`gxzw_touch` / `MiuiGxzwIconView`)
+     * so the bright static fingerprint icon is completely hidden while screen-off lyrics are active,
+     * preventing OLED burn-in, and restored immediately on wake.
+     */
+    fun hookFingerprintOverlays(module: XposedModule, classLoader: ClassLoader) {
+        if (!hookedFodLoaders.add(classLoader)) return
+        var count = 0
+        for (className in FOD_VIEW_CLASSES) {
+            val clazz = runCatching { classLoader.loadClass(className) }.getOrNull() ?: continue
+            runCatching {
+                val setVis = View::class.java.getDeclaredMethod("setVisibility", Int::class.javaPrimitiveType!!)
+                val target = runCatching {
+                    clazz.getDeclaredMethod("setVisibility", Int::class.javaPrimitiveType!!)
+                }.getOrDefault(setVis)
+                if (target.declaringClass == clazz) {
+                    module.hook(target).intercept(object : Hooker {
+                        override fun intercept(chain: Chain): Any? {
+                            val v = chain.thisObject as? View
+                            val vis = chain.args.firstOrNull() as? Int
+                            if (isShowing && v != null && vis == View.VISIBLE) {
+                                hiddenFingerprintViews.putIfAbsent(v, View.VISIBLE to v.alpha)
+                                v.alpha = 0f
+                                return chain.proceed(arrayOf(View.GONE))
+                            }
+                            return chain.proceed()
+                        }
+                    })
+                    count++
+                }
+            }
+        }
+        if (count > 0) {
+            ModuleLogger.i(TAG, "Hooked $count FOD/fingerprint overlay class(es) for OLED burn-in prevention")
+        }
     }
 
     fun start(context: Context) {
@@ -179,7 +272,7 @@ object ScreenOffLyricsController {
                     }
                 },
                 filter,
-                Context.RECEIVER_NOT_EXPORTED
+                Context.RECEIVER_EXPORTED
             )
         }.onFailure {
             ModuleLogger.w(TAG, "Failed registering screen-off broadcast receiver", it)
@@ -188,6 +281,9 @@ object ScreenOffLyricsController {
 
     private fun registerRuntimeAndSessionListeners() {
         RuntimeSettingsHolder.addListener { updated ->
+            if (updated.screenOffLyricsEnabled) {
+                disabledFromOverlay = false
+            }
             if (!updated.masterEnabled || !updated.screenOffLyricsEnabled) {
                 if (isShowing) dismissToWake()
             } else if (isShowing) {
@@ -229,19 +325,30 @@ object ScreenOffLyricsController {
     private fun handleScreenOffBroadcast() {
         val settings = RuntimeSettingsHolder.current
         val now = SystemClock.elapsedRealtime()
-        val hasReadyLyrics = YouTubeMusicSessionTracker.currentLyricsState is LyricsState.Ready
+        val state = YouTubeMusicSessionTracker.currentLyricsState
+        val hasUsableLyrics = (state is LyricsState.Ready || state is LyricsState.Loading) &&
+            !YouTubeMusicSessionTracker.shouldHideLyricsPane(settings, state)
 
+        val effectiveEnabled = settings.screenOffLyricsEnabled && !disabledFromOverlay
         val action = ScreenOffLyricsPolicy.onScreenOffEvent(
             isOverlayShowing = isShowing,
             masterEnabled = settings.masterEnabled,
-            screenOffEnabled = settings.screenOffLyricsEnabled,
+            screenOffEnabled = effectiveEnabled,
             isPlaying = YouTubeMusicSessionTracker.isPlaying,
-            hasReadyLyrics = hasReadyLyrics,
+            hasReadyLyrics = hasUsableLyrics,
             isPocketCovered = isPocketCovered,
             nowElapsedMs = now,
             activatedAtElapsedMs = activatedAtElapsedMs,
             suppressUntilElapsedMs = suppressUntilElapsedMs
         )
+
+        if (settings.screenOffLyricsEnabled || isShowing) {
+            ModuleLogger.i(
+                TAG,
+                "ACTION_SCREEN_OFF -> action=$action (showing=$isShowing, playing=${YouTubeMusicSessionTracker.isPlaying}, " +
+                    "lyrics=${state.javaClass.simpleName}, disabledFromOverlay=$disabledFromOverlay, pocket=$isPocketCovered)"
+            )
+        }
 
         when (action) {
             ScreenOffAction.IGNORE -> Unit
@@ -268,10 +375,9 @@ object ScreenOffLyricsController {
 
         val overlay = buildFullBlackOverlay(ctx, settings)
         val candidateTypes = intArrayOf(
-            TYPE_STATUS_BAR_ADDITIONAL,
-            TYPE_NAVIGATION_BAR_PANEL,
-            TYPE_KEYGUARD_DIALOG,
-            TYPE_VOLUME_OVERLAY
+            TYPE_NAVIGATION_BAR_PANEL, // 2024: mBaseLayer=251000, renders ABOVE HyperOS Keyguard/NotificationShade (171000)
+            TYPE_KEYGUARD_DIALOG,      // 2009: mBaseLayer=191000, renders ABOVE Keyguard
+            TYPE_VOLUME_OVERLAY        // 2020: fallback
         )
 
         val brightness = ScreenOffLyricsPolicy.computeWindowBrightness(settings.screenOffBrightnessPercent)
@@ -283,6 +389,7 @@ object ScreenOffLyricsController {
                 winType,
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
                     WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -315,6 +422,7 @@ object ScreenOffLyricsController {
         burnInStep = 0
 
         hideSystemBars(overlay)
+        hideFingerprintWindows()
         applyStyleAndContent(settings)
         registerProximityMonitor()
         rescheduleAutoOffTimeout(settings)
@@ -325,11 +433,23 @@ object ScreenOffLyricsController {
         mainHandler.removeCallbacks(wakeRunnable)
         mainHandler.postDelayed(wakeRunnable, 110L)
 
-        // Gently fade out wake hint after 3.2s
-        hintView?.let { hint ->
-            hint.alpha = 0.42f
-            hint.animate().alpha(0f).setStartDelay(3_200L).setDuration(900L).start()
+        // Show subtle hint & Sleep button briefly, then fade completely out so NO static pixels remain
+        showControlsTemporarily()
+    }
+
+    private fun showControlsTemporarily() {
+        mainHandler.removeCallbacks(hideControlsRunnable)
+        hintView?.apply {
+            animate().cancel()
+            visibility = View.VISIBLE
+            alpha = 0.42f
         }
+        actionRowView?.apply {
+            animate().cancel()
+            visibility = View.VISIBLE
+            alpha = 0.72f
+        }
+        mainHandler.postDelayed(hideControlsRunnable, CONTROLS_AUTO_HIDE_DELAY_MS)
     }
 
     private fun dismissToWake() {
@@ -345,6 +465,9 @@ object ScreenOffLyricsController {
 
     private fun dismissOverlayOnly() {
         mainHandler.removeCallbacks(wakeRunnable)
+        mainHandler.removeCallbacks(rehideFingerprintRunnable)
+        mainHandler.removeCallbacks(hideControlsRunnable)
+        mainHandler.removeCallbacks(proximitySleepRunnable)
         mainHandler.removeCallbacks(pauseGraceRunnable)
         mainHandler.removeCallbacks(autoOffTimeoutRunnable)
         mainHandler.removeCallbacks(burnInShiftRunnable)
@@ -359,11 +482,58 @@ object ScreenOffLyricsController {
         artistView = null
         lyricsView = null
         hintView = null
+        actionRowView = null
         isShowing = false
+
+        restoreFingerprintWindows()
 
         if (overlay != null && wm != null) {
             runCatching { wm.removeViewImmediate(overlay) }
                 .onFailure { runCatching { wm.removeView(overlay) } }
+        }
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun hideFingerprintWindows() {
+        runCatching {
+            val wmgClass = Class.forName("android.view.WindowManagerGlobal")
+            val instance = wmgClass.getMethod("getInstance").invoke(null) ?: return
+            val viewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val views = (viewsField.get(instance) as? List<View>)?.toList() ?: return
+            for (v in views) {
+                if (v === rootOverlay) continue
+                val lpTitle = (v.layoutParams as? WindowManager.LayoutParams)?.title?.toString().orEmpty()
+                val clsName = v.javaClass.name
+                val isFod = lpTitle.contains("gxzw", ignoreCase = true) ||
+                    lpTitle.contains("udfps", ignoreCase = true) ||
+                    lpTitle.contains("fod", ignoreCase = true) ||
+                    clsName.contains("Gxzw", ignoreCase = true) ||
+                    clsName.contains("Udfps", ignoreCase = true)
+                if (isFod) {
+                    if (!hiddenFingerprintViews.containsKey(v)) {
+                        hiddenFingerprintViews[v] = v.visibility to v.alpha
+                    }
+                    if (v.visibility != View.GONE || v.alpha != 0f) {
+                        v.alpha = 0f
+                        v.visibility = View.GONE
+                    }
+                }
+            }
+        }
+    }
+
+    private fun restoreFingerprintWindows() {
+        val snapshot = synchronized(hiddenFingerprintViews) {
+            val copy = hiddenFingerprintViews.entries.map { it.key to it.value }
+            hiddenFingerprintViews.clear()
+            copy
+        }
+        for ((v, orig) in snapshot) {
+            runCatching {
+                v.alpha = orig.second
+                v.visibility = orig.first
+            }
         }
     }
 
@@ -379,6 +549,10 @@ object ScreenOffLyricsController {
             context,
             object : GestureDetector.SimpleOnGestureListener() {
                 override fun onDown(e: MotionEvent): Boolean = true
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    showControlsTemporarily()
+                    return true
+                }
                 override fun onDoubleTap(e: MotionEvent): Boolean {
                     ModuleLogger.i(TAG, "Double-tap detected -> dismissing screen-off lyrics to lock screen")
                     dismissToWake()
@@ -436,14 +610,30 @@ object ScreenOffLyricsController {
         val strings = AppStringsProvider.resolve(settings.appLanguage)
         val hint = TextView(context).apply {
             text = strings.screenOffWakeHint
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(0x6BFFFFFF)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextColor(0x55FFFFFF)
             gravity = Gravity.CENTER
         }
         container.addView(
             hint,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(context, 16f)
+                topMargin = dp(context, 12f)
+            }
+        )
+
+        // Subtle auto-hiding OLED sleep pill (fades completely out after 3s to prevent burn-in; tap to reveal)
+        val actionRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val sleepBtn = createOledActionPill(context, strings.screenOffActionSleep) {
+            dismissAndSleep()
+        }
+        actionRow.addView(sleepBtn)
+        container.addView(
+            actionRow,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(context, 12f)
             }
         )
 
@@ -452,6 +642,7 @@ object ScreenOffLyricsController {
         artistView = artist
         lyricsView = lyrics
         hintView = hint
+        actionRowView = actionRow
         return root
     }
 
@@ -519,30 +710,60 @@ object ScreenOffLyricsController {
         }
     }
 
+    private fun createOledActionPill(context: Context, label: String, onClick: () -> Unit): TextView {
+        return TextView(context).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(0x88FFFFFF.toInt())
+            gravity = Gravity.CENTER
+            setPadding(dp(context, 14f), dp(context, 7f), dp(context, 14f), dp(context, 7f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(context, 18f).toFloat()
+                setColor(0x14FFFFFF)
+                setStroke(dp(context, 1f).coerceAtLeast(1), 0x26FFFFFF)
+            }
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+    }
+
     @Suppress("DEPRECATION")
     @SuppressLint("WakelockTimeout")
     private fun wakeDisplayQuietly(ctx: Context) {
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-        // Prefer standard SCREEN_DIM_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP for brief 350ms wake;
-        // our overlay's FLAG_KEEP_SCREEN_ON maintains the dim OLED screen cleanly afterward.
-        val wokenByLock = runCatching {
-            val wl = pm.newWakeLock(
-                PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                "HyperLyricsMM:ScreenOffLyrics"
+        // 1. Prefer SystemUI's direct PowerManager.wakeUp (exits sleep directly to STATE_ON, never triggers AOD)
+        val wokenDirect = runCatching {
+            val wakeUp = PowerManager::class.java.getDeclaredMethod(
+                "wakeUp",
+                Long::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!,
+                String::class.java
             )
-            wl.acquire(450L)
+            wakeUp.invoke(pm, SystemClock.uptimeMillis(), 2, "HyperLyricsMM:ScreenOffLyrics")
             pm.isInteractive
         }.getOrDefault(false)
 
-        if (!wokenByLock || !pm.isInteractive) {
+        if (!wokenDirect && !pm.isInteractive) {
             runCatching {
-                val wakeUp = PowerManager::class.java.getDeclaredMethod(
+                val wakeUp2 = PowerManager::class.java.getDeclaredMethod(
                     "wakeUp",
                     Long::class.javaPrimitiveType!!,
-                    Int::class.javaPrimitiveType!!,
                     String::class.java
                 )
-                wakeUp.invoke(pm, SystemClock.uptimeMillis(), 2, "HyperLyricsMM:ScreenOffLyrics")
+                wakeUp2.invoke(pm, SystemClock.uptimeMillis(), "HyperLyricsMM:ScreenOffLyrics")
+            }
+        }
+
+        // 2. Fallback: SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP (window screenBrightness dims OLED cleanly)
+        if (!pm.isInteractive) {
+            runCatching {
+                val wl = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                    "HyperLyricsMM:ScreenOffLyrics"
+                )
+                wl.acquire(500L)
             }
         }
     }

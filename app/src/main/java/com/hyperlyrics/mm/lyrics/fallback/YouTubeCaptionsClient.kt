@@ -1,6 +1,7 @@
 package com.hyperlyrics.mm.lyrics.fallback
 
 import com.hyperlyrics.mm.common.ModuleLogger
+import com.hyperlyrics.mm.lyrics.LyricsMatchValidator
 import com.hyperlyrics.mm.lyrics.model.LyricLine
 import com.hyperlyrics.mm.lyrics.model.TrackLyrics
 import com.hyperlyrics.mm.lyrics.ytm.YouTubeMusicInnertubeClient
@@ -61,7 +62,28 @@ class YouTubeCaptionsClient(
             httpClient.newCall(playerReq).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val text = resp.body?.string() ?: return@use null
-                selectBestCaptionTrackUrl(JSONObject(text), hl)
+                val playerJson = JSONObject(text)
+                val details = playerJson.optJSONObject("videoDetails")
+                if (details != null && title.isNotBlank()) {
+                    val vidTitle = details.optString("title", "")
+                    val vidAuthor = details.optString("author", "")
+                    val vidDurMs = details.optString("lengthSeconds", "").toLongOrNull()?.times(1000L) ?: 0L
+                    if (vidTitle.isNotBlank()) {
+                        val eval = LyricsMatchValidator.evaluate(
+                            expectedTitle = title,
+                            expectedArtist = artist,
+                            expectedDurationMs = durationMs,
+                            candidateTitle = vidTitle,
+                            candidateArtistOrSubtitle = vidAuthor,
+                            candidateDurationMs = vidDurMs
+                        )
+                        if (!eval.accepted) {
+                            ModuleLogger.d(TAG, "YouTube captions rejected mismatched video '$vidTitle' by '$vidAuthor'")
+                            return@use null
+                        }
+                    }
+                }
+                selectBestCaptionTrackUrl(playerJson, hl)
             }
         }.onFailure {
             ModuleLogger.d(TAG, "Player captions query failed: ${it.message}")

@@ -1,6 +1,7 @@
 package com.hyperlyrics.mm.lyrics.fallback
 
 import com.hyperlyrics.mm.common.ModuleLogger
+import com.hyperlyrics.mm.lyrics.LyricsMatchValidator
 import com.hyperlyrics.mm.lyrics.model.TrackLyrics
 import com.hyperlyrics.mm.lyrics.parser.LrcParser
 import com.hyperlyrics.mm.lyrics.ytm.YouTubeMusicInnertubeClient
@@ -27,15 +28,20 @@ class NeteaseLyricsClient(
         if (cleanTitle.isBlank()) return null
 
         val query = if (cleanArtist.isNotBlank()) "$cleanTitle $cleanArtist" else cleanTitle
-        val songId = searchBestSongId(query, durationMs) ?: return null
+        val songId = searchBestSongId(query, cleanTitle, cleanArtist, durationMs) ?: return null
         return fetchLyricById(songId, title, artist, durationMs, videoId)
     }
 
-    private fun searchBestSongId(query: String, expectedDurationMs: Long): Long? {
+    private fun searchBestSongId(
+        query: String,
+        expectedTitle: String,
+        expectedArtist: String,
+        expectedDurationMs: Long
+    ): Long? {
         val form = FormBody.Builder()
             .add("s", query)
             .add("type", "1")
-            .add("limit", "6")
+            .add("limit", "8")
             .add("offset", "0")
             .build()
 
@@ -60,16 +66,31 @@ class NeteaseLyricsClient(
                     val song = songs.optJSONObject(i) ?: continue
                     val id = song.optLong("id", -1L)
                     if (id <= 0L) continue
-                    val dur = song.optLong("duration", 0L)
-                    var score = 10.0 - i * 1.5
-                    if (expectedDurationMs > 0L && dur > 0L) {
-                        val diff = abs(expectedDurationMs - dur)
-                        score += when {
-                            diff <= 3_000L -> 20.0
-                            diff <= 8_000L -> 8.0
-                            else -> -10.0
+                    val candTitle = song.optString("name", "")
+                    val artistsArr = song.optJSONArray("artists")
+                    val candArtist = buildString {
+                        if (artistsArr != null) {
+                            for (a in 0 until artistsArr.length()) {
+                                val n = artistsArr.optJSONObject(a)?.optString("name", "").orEmpty()
+                                if (n.isNotBlank()) {
+                                    if (isNotEmpty()) append(", ")
+                                    append(n)
+                                }
+                            }
                         }
                     }
+                    val dur = song.optLong("duration", 0L)
+                    val eval = LyricsMatchValidator.evaluate(
+                        expectedTitle = expectedTitle,
+                        expectedArtist = expectedArtist,
+                        expectedDurationMs = expectedDurationMs,
+                        candidateTitle = candTitle,
+                        candidateArtistOrSubtitle = candArtist,
+                        candidateDurationMs = dur
+                    )
+                    if (!eval.accepted) continue
+
+                    val score = eval.score - i * 0.5
                     if (score > bestScore) {
                         bestScore = score
                         bestId = id

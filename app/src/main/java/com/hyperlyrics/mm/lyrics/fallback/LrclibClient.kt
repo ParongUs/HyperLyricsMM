@@ -1,6 +1,7 @@
 package com.hyperlyrics.mm.lyrics.fallback
 
 import com.hyperlyrics.mm.common.ModuleLogger
+import com.hyperlyrics.mm.lyrics.LyricsMatchValidator
 import com.hyperlyrics.mm.lyrics.model.TrackLyrics
 import com.hyperlyrics.mm.lyrics.parser.LrcParser
 import com.hyperlyrics.mm.lyrics.ytm.YouTubeMusicInnertubeClient
@@ -63,7 +64,25 @@ class LrclibClient(
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body?.string() ?: return@use null
-                parseLrclibObject(JSONObject(body), title, artist, durationSec * 1000L, videoId)
+                val obj = JSONObject(body)
+                val candTitle = obj.optString("trackName", "")
+                val candArtist = obj.optString("artistName", "")
+                val candDurationMs = (obj.optDouble("duration", 0.0) * 1000.0).toLong()
+                if (candTitle.isNotBlank()) {
+                    val eval = LyricsMatchValidator.evaluate(
+                        expectedTitle = title,
+                        expectedArtist = artist,
+                        expectedDurationMs = durationSec * 1000L,
+                        candidateTitle = candTitle,
+                        candidateArtistOrSubtitle = candArtist,
+                        candidateDurationMs = candDurationMs
+                    )
+                    if (!eval.accepted) {
+                        ModuleLogger.d(TAG, "LRCLIB /get rejected mismatch: '$candTitle' by '$candArtist'")
+                        return@use null
+                    }
+                }
+                parseLrclibObject(obj, title, artist, durationSec * 1000L, videoId)
             }
         }.onFailure {
             ModuleLogger.d(TAG, "LRCLIB /get failed: ${it.message}")
@@ -101,28 +120,29 @@ class LrclibClient(
 
                 for (i in 0 until minOf(array.length(), 10)) {
                     val obj = array.optJSONObject(i) ?: continue
-                    val candTitle = obj.optString("trackName", title)
-                    val candArtist = obj.optString("artistName", artist)
+                    val candTitle = obj.optString("trackName", "")
+                    val candArtist = obj.optString("artistName", "")
                     val candDurationMs = (obj.optDouble("duration", 0.0) * 1000.0).toLong()
+
+                    val eval = LyricsMatchValidator.evaluate(
+                        expectedTitle = title,
+                        expectedArtist = artist,
+                        expectedDurationMs = durationMs,
+                        candidateTitle = candTitle,
+                        candidateArtistOrSubtitle = candArtist,
+                        candidateDurationMs = candDurationMs
+                    )
+                    if (!eval.accepted) continue
 
                     val parsed = parseLrclibObject(
                         obj = obj,
-                        fallbackTitle = if (artist.isBlank()) candTitle else title,
-                        fallbackArtist = if (artist.isBlank()) candArtist else artist,
+                        fallbackTitle = if (artist.isBlank()) candTitle.ifBlank { title } else title,
+                        fallbackArtist = if (artist.isBlank()) candArtist.ifBlank { artist } else artist,
                         durationMs = durationMs.takeIf { it > 0L } ?: candDurationMs,
                         videoId = videoId
                     ) ?: continue
 
-                    var score = 10.0 - i * 0.5
-                    if (durationMs > 0L && candDurationMs > 0L) {
-                        val diff = abs(durationMs - candDurationMs)
-                        score += when {
-                            diff <= 3_000L -> 25.0
-                            diff <= 8_000L -> 12.0
-                            diff <= 20_000L -> 2.0
-                            else -> -15.0
-                        }
-                    }
+                    val score = eval.score - i * 0.4
 
                     if (parsed.isSynced) {
                         if (bestSynced == null || score > bestSynced.first) {
@@ -181,6 +201,6 @@ class LrclibClient(
 
     companion object {
         private const val TAG = "LrclibClient"
-        private const val USER_AGENT = "HyperLyricsMM/1.4.0 (https://github.com/ParongUs/HyperLyricsMM)"
+        private const val USER_AGENT = "HyperLyricsMM/1.5.0 (https://github.com/ParongUs/HyperLyricsMM)"
     }
 }

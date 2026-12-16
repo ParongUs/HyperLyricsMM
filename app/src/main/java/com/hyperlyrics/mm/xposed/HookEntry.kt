@@ -6,6 +6,7 @@ import com.hyperlyrics.mm.common.ModuleConfig
 import com.hyperlyrics.mm.common.ModuleLogger
 import com.hyperlyrics.mm.xposed.expanded.ExpandedIslandCoordinator
 import com.hyperlyrics.mm.xposed.expanded.ExpandedIslandPinController
+import com.hyperlyrics.mm.xposed.lockscreen.LockscreenMediaLyricsCoordinator
 import com.hyperlyrics.mm.xposed.minimal.MinimalIslandCoordinator
 import com.hyperlyrics.mm.xposed.screenoff.ScreenOffLyricsController
 import com.hyperlyrics.mm.xposed.session.YouTubeMusicSessionTracker
@@ -90,6 +91,8 @@ class HookEntry : XposedModule() {
         // Install Expanded Hyper Island YouTube Music Split-Lyrics Player hooks & Pin WindowManager guard
         ExpandedIslandPinController.hookSystemUiWindowManager(this)
         ExpandedIslandCoordinator.hook(this, classLoader)
+        LockscreenMediaLyricsCoordinator.hook(this, classLoader)
+        ScreenOffLyricsController.hookFingerprintOverlays(this, classLoader)
 
         // Intercept dynamic plugin ClassLoader creation for miui.systemui.plugin (Minimal Hyper Island)
         runCatching {

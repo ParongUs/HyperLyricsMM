@@ -81,8 +81,8 @@ object YouTubeMusicProcessHooker {
     @Volatile
     private var lastDeliveredStaticKey: String? = null
 
-    @Volatile
-    private var lastBlobScanAtMs: Long = 0L
+    private val recentBlobSignatures = LinkedHashSet<Long>()
+    private val blobSigLock = Any()
 
     private var pendingRecyclerContainerRef: WeakReference<ViewGroup>? = null
     private val recyclerHarvestRunnable = Runnable {
@@ -139,7 +139,7 @@ object YouTubeMusicProcessHooker {
                 override fun intercept(chain: Chain): Any? {
                     val result = chain.proceed()
                     val blob = result as? ByteArray ?: return result
-                    if (blob.size in 180..350_000 && currentTitle.isNotBlank()) {
+                    if (blob.size in 100..600_000 && currentTitle.isNotBlank()) {
                         val trackKey = currentTrackIdentity()
                         if (trackKey != lastDeliveredSyncedKey) {
                             maybeInspectCursorBlobAsync(blob, trackKey)
@@ -210,13 +210,32 @@ object YouTubeMusicProcessHooker {
 
     private fun registerOfflineScanReceiver(context: Context) {
         runCatching {
+            val filter = IntentFilter().apply {
+                addAction(ModuleConfig.ACTION_REQUEST_YTM_OFFLINE_SCAN)
+                addAction(ModuleConfig.ACTION_REQUEST_YTM_OFFLINE_TRACK_LYRICS)
+            }
             context.registerReceiver(
                 object : BroadcastReceiver() {
                     override fun onReceive(ctx: Context?, intent: Intent?) {
-                        scheduleOfflineLibrarySync()
+                        when (intent?.action) {
+                            ModuleConfig.ACTION_REQUEST_YTM_OFFLINE_SCAN -> scheduleOfflineLibrarySync()
+                            ModuleConfig.ACTION_REQUEST_YTM_OFFLINE_TRACK_LYRICS -> {
+                                val t = intent.getStringExtra(LyricsBridgeProvider.EXTRA_TITLE)?.trim().orEmpty()
+                                val a = intent.getStringExtra(LyricsBridgeProvider.EXTRA_ARTIST)?.trim().orEmpty()
+                                val vid = intent.getStringExtra(LyricsBridgeProvider.EXTRA_VIDEO_ID)?.trim()
+                                val dur = intent.getLongExtra(LyricsBridgeProvider.EXTRA_DURATION_MS, 0L)
+                                if (t.isNotEmpty()) {
+                                    currentTitle = t
+                                    currentArtist = a
+                                    if (dur > 0L) currentDurationMs = dur
+                                    if (!vid.isNullOrBlank()) lastReportedId = vid
+                                    triggerOfflineDbExtraction(context, vid ?: lastReportedId, t, a, dur, force = true)
+                                }
+                            }
+                        }
                     }
                 },
-                IntentFilter(ModuleConfig.ACTION_REQUEST_YTM_OFFLINE_SCAN),
+                filter,
                 Context.RECEIVER_EXPORTED
             )
         }
@@ -276,26 +295,59 @@ object YouTubeMusicProcessHooker {
             val scanKey = "${videoId.orEmpty()}|${title.lowercase()}|${artist.lowercase()}"
             if (scanKey != lastOfflineDbScanKey) {
                 lastOfflineDbScanKey = scanKey
-                executor.execute {
-                    val extracted = YouTubeMusicOfflineExtractor.extractOfflineLyricsForTrack(
-                        context = ctx,
-                        videoId = videoId ?: lastReportedId,
-                        title = title,
-                        artist = artist,
-                        durationMs = duration
-                    )
-                    if (extracted != null && extracted.hasVocalLines) {
-                        deliverExtractedOfflineLyrics(ctx, extracted)
+                synchronized(blobSigLock) { recentBlobSignatures.clear() }
+                triggerOfflineDbExtraction(ctx, videoId ?: lastReportedId, title, artist, duration, force = false)
+                // Also retry at +1.8s in case YTM opens/flushes its offline entity row lazily after playback starts
+                val expectedKey = currentTrackIdentity()
+                mainHandler.postDelayed({
+                    if (currentTrackIdentity() == expectedKey && lastDeliveredSyncedKey != expectedKey) {
+                        triggerOfflineDbExtraction(ctx, videoId ?: lastReportedId, title, artist, duration, force = true)
                     }
-                }
+                }, 1_800L)
+            }
+        }
+    }
+
+    private fun triggerOfflineDbExtraction(
+        ctx: Context,
+        videoId: String?,
+        title: String,
+        artist: String,
+        durationMs: Long,
+        force: Boolean
+    ) {
+        val trackKey = "${title.lowercase()}|${artist.lowercase()}"
+        executor.execute {
+            if (!force && lastDeliveredSyncedKey == trackKey) return@execute
+            val extracted = YouTubeMusicOfflineExtractor.extractOfflineLyricsForTrack(
+                context = ctx,
+                videoId = videoId,
+                title = title,
+                artist = artist,
+                durationMs = durationMs
+            )
+            if (extracted != null && extracted.hasVocalLines) {
+                deliverExtractedOfflineLyrics(ctx, extracted)
             }
         }
     }
 
     private fun maybeInspectCursorBlobAsync(blob: ByteArray, trackKey: String) {
-        val now = System.currentTimeMillis()
-        if (now - lastBlobScanAtMs < 60L) return
-        lastBlobScanAtMs = now
+        // Fast O(1) signature dedup instead of a global time throttle so bursty entity_store reads never drop lyrics rows!
+        val mid = blob[blob.size / 2].toInt() and 0xFF
+        val head = blob[0].toInt() and 0xFF
+        val tail = blob[blob.size - 1].toInt() and 0xFF
+        val sig = (blob.size.toLong() shl 24) or (head.toLong() shl 16) or (mid.toLong() shl 8) or tail.toLong()
+        synchronized(blobSigLock) {
+            if (!recentBlobSignatures.add(sig)) return
+            if (recentBlobSignatures.size > 256) {
+                val it = recentBlobSignatures.iterator()
+                if (it.hasNext()) {
+                    it.next()
+                    it.remove()
+                }
+            }
+        }
 
         val copy = blob.copyOf()
         val titleSnap = currentTitle
@@ -470,6 +522,15 @@ object YouTubeMusicProcessHooker {
         val ctx = appContext ?: return
         if (videoId == lastReportedId && title.isEmpty()) return
         lastReportedId = videoId
+        // Broadcast directly to SystemUI (bypasses Android 11+ ContentProvider package visibility filter in YTM)
+        runCatching {
+            val intent = Intent(ModuleConfig.ACTION_YTM_VIDEO_ID_REPORTED).apply {
+                putExtra(LyricsBridgeProvider.EXTRA_VIDEO_ID, videoId)
+                putExtra(LyricsBridgeProvider.EXTRA_TITLE, title)
+                putExtra(LyricsBridgeProvider.EXTRA_ARTIST, artist)
+            }
+            ctx.sendBroadcast(intent)
+        }
         executor.execute {
             LyricsBridgeClient.reportVideoId(ctx, videoId, title, artist)
         }

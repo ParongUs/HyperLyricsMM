@@ -45,6 +45,21 @@ enum class MinimalLyricSlot(val id: Int) {
     }
 }
 
+enum class IslandBorderColorMode(val id: Int) {
+    DYNAMIC(0),
+    CRIMSON(1),
+    WHITE(2),
+    CYAN(3),
+    GOLD(4),
+    PURPLE(5),
+    EMERALD(6);
+
+    companion object {
+        fun fromId(id: Int): IslandBorderColorMode =
+            entries.firstOrNull { it.id == id } ?: DYNAMIC
+    }
+}
+
 data class ModuleSettings(
     val masterEnabled: Boolean = true,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
@@ -60,6 +75,18 @@ data class ModuleSettings(
     val showLikeButton: Boolean = true,
     val tapLyricToSeek: Boolean = true,
     val showInterludeDots: Boolean = true,
+
+    // Island Visual Customization (Outer Border, Corner Radius, Opacity)
+    val islandBorderWidthDp: Float = 0.0f, // 0..3.0 (0 = off)
+    val islandBorderColorMode: IslandBorderColorMode = IslandBorderColorMode.DYNAMIC,
+    val islandBorderOpacityPercent: Int = 75, // 15..100
+    val islandCornerRadiusDp: Int = 26, // 14..36
+    val islandBgOpacityPercent: Int = 100, // 65..100
+
+    // Lock Screen Media Player & Lyrics Auto/Manual Hide
+    val lockscreenLyricsEnabled: Boolean = true,
+    val hideLyricsWhenUnavailable: Boolean = false,
+    val showHideLyricsButton: Boolean = true,
 
     // Minimal / Collapsed Hyper Island (Optional smaller single-line lyric)
     val minimalLyricsEnabled: Boolean = true,
@@ -121,6 +148,8 @@ object ModuleConfig {
     const val ACTION_LYRICS_UPDATED = "io.github.parongus.hyperlyricsmm.ACTION_LYRICS_UPDATED"
     const val ACTION_SETTINGS_CHANGED = "io.github.parongus.hyperlyricsmm.ACTION_SETTINGS_CHANGED"
     const val ACTION_REQUEST_YTM_OFFLINE_SCAN = "io.github.parongus.hyperlyricsmm.ACTION_REQUEST_YTM_OFFLINE_SCAN"
+    const val ACTION_REQUEST_YTM_OFFLINE_TRACK_LYRICS = "io.github.parongus.hyperlyricsmm.ACTION_REQUEST_YTM_OFFLINE_TRACK_LYRICS"
+    const val ACTION_YTM_VIDEO_ID_REPORTED = "io.github.parongus.hyperlyricsmm.ACTION_YTM_VIDEO_ID_REPORTED"
 
     // Preference Keys
     const val KEY_MASTER_ENABLED = "master_enabled"
@@ -135,6 +164,14 @@ object ModuleConfig {
     const val KEY_SHOW_LIKE_BUTTON = "show_like_button"
     const val KEY_TAP_LYRIC_TO_SEEK = "tap_lyric_to_seek"
     const val KEY_SHOW_INTERLUDE_DOTS = "show_interlude_dots"
+    const val KEY_ISLAND_BORDER_WIDTH_DP = "island_border_width_dp"
+    const val KEY_ISLAND_BORDER_COLOR_MODE = "island_border_color_mode"
+    const val KEY_ISLAND_BORDER_OPACITY_PERCENT = "island_border_opacity_percent"
+    const val KEY_ISLAND_CORNER_RADIUS_DP = "island_corner_radius_dp"
+    const val KEY_ISLAND_BG_OPACITY_PERCENT = "island_bg_opacity_percent"
+    const val KEY_LOCKSCREEN_LYRICS_ENABLED = "lockscreen_lyrics_enabled"
+    const val KEY_HIDE_LYRICS_WHEN_UNAVAILABLE = "hide_lyrics_when_unavailable"
+    const val KEY_SHOW_HIDE_LYRICS_BUTTON = "show_hide_lyrics_button"
 
     const val KEY_MINIMAL_LYRICS_ENABLED = "minimal_lyrics_enabled"
     const val KEY_MINIMAL_SLOT = "minimal_slot"
@@ -288,6 +325,16 @@ object ModuleConfig {
             showLikeButton = prefs.getBoolean(KEY_SHOW_LIKE_BUTTON, true),
             tapLyricToSeek = prefs.getBoolean(KEY_TAP_LYRIC_TO_SEEK, true),
             showInterludeDots = prefs.getBoolean(KEY_SHOW_INTERLUDE_DOTS, true),
+            islandBorderWidthDp = prefs.getFloat(KEY_ISLAND_BORDER_WIDTH_DP, 0.0f).coerceIn(0f, 3.0f),
+            islandBorderColorMode = IslandBorderColorMode.fromId(
+                prefs.getInt(KEY_ISLAND_BORDER_COLOR_MODE, IslandBorderColorMode.DYNAMIC.id)
+            ),
+            islandBorderOpacityPercent = prefs.getInt(KEY_ISLAND_BORDER_OPACITY_PERCENT, 75).coerceIn(15, 100),
+            islandCornerRadiusDp = prefs.getInt(KEY_ISLAND_CORNER_RADIUS_DP, 26).coerceIn(14, 36),
+            islandBgOpacityPercent = prefs.getInt(KEY_ISLAND_BG_OPACITY_PERCENT, 100).coerceIn(65, 100),
+            lockscreenLyricsEnabled = prefs.getBoolean(KEY_LOCKSCREEN_LYRICS_ENABLED, true),
+            hideLyricsWhenUnavailable = prefs.getBoolean(KEY_HIDE_LYRICS_WHEN_UNAVAILABLE, false),
+            showHideLyricsButton = prefs.getBoolean(KEY_SHOW_HIDE_LYRICS_BUTTON, true),
             minimalLyricsEnabled = prefs.getBoolean(KEY_MINIMAL_LYRICS_ENABLED, true),
             minimalSlot = MinimalLyricSlot.fromId(
                 prefs.getInt(KEY_MINIMAL_SLOT, MinimalLyricSlot.RIGHT.id)
@@ -334,6 +381,14 @@ object ModuleConfig {
         editor.putBoolean(KEY_SHOW_LIKE_BUTTON, settings.showLikeButton)
         editor.putBoolean(KEY_TAP_LYRIC_TO_SEEK, settings.tapLyricToSeek)
         editor.putBoolean(KEY_SHOW_INTERLUDE_DOTS, settings.showInterludeDots)
+        editor.putFloat(KEY_ISLAND_BORDER_WIDTH_DP, settings.islandBorderWidthDp)
+        editor.putInt(KEY_ISLAND_BORDER_COLOR_MODE, settings.islandBorderColorMode.id)
+        editor.putInt(KEY_ISLAND_BORDER_OPACITY_PERCENT, settings.islandBorderOpacityPercent)
+        editor.putInt(KEY_ISLAND_CORNER_RADIUS_DP, settings.islandCornerRadiusDp)
+        editor.putInt(KEY_ISLAND_BG_OPACITY_PERCENT, settings.islandBgOpacityPercent)
+        editor.putBoolean(KEY_LOCKSCREEN_LYRICS_ENABLED, settings.lockscreenLyricsEnabled)
+        editor.putBoolean(KEY_HIDE_LYRICS_WHEN_UNAVAILABLE, settings.hideLyricsWhenUnavailable)
+        editor.putBoolean(KEY_SHOW_HIDE_LYRICS_BUTTON, settings.showHideLyricsButton)
         editor.putBoolean(KEY_MINIMAL_LYRICS_ENABLED, settings.minimalLyricsEnabled)
         editor.putInt(KEY_MINIMAL_SLOT, settings.minimalSlot.id)
         editor.putFloat(KEY_MINIMAL_FONT_SIZE_SP, settings.minimalFontSizeSp)

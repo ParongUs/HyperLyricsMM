@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import com.hyperlyrics.mm.common.AccentColorMode
 import com.hyperlyrics.mm.common.AppStrings
 import com.hyperlyrics.mm.common.ExpandedThemeStyle
+import com.hyperlyrics.mm.common.IslandBorderColorMode
 import com.hyperlyrics.mm.common.MinimalLyricSlot
 import com.hyperlyrics.mm.common.ModuleSettings
 import com.hyperlyrics.mm.lyrics.model.LyricLine
@@ -363,14 +364,31 @@ private fun ExpandedIslandCardPreview(
     val splitEnabled = settings.masterEnabled && settings.expandedLyricsEnabled
     val leftWeight = settings.leftPaneFraction
     val rightWeight = (1f - leftWeight).coerceAtLeast(0.45f)
+    val cornerShape = RoundedCornerShape(settings.islandCornerRadiusDp.dp)
+    val bgAlpha = settings.islandBgOpacityPercent.coerceIn(65, 100) / 100f
+    val borderWidth = if (settings.islandBorderWidthDp > 0.05f) settings.islandBorderWidthDp.dp else 1.dp
+    val borderColor = if (settings.islandBorderWidthDp > 0.05f) {
+        val base = when (settings.islandBorderColorMode) {
+            IslandBorderColorMode.DYNAMIC -> accentColor
+            IslandBorderColorMode.CRIMSON -> Color(0xFFFF0033)
+            IslandBorderColorMode.WHITE -> Color.White
+            IslandBorderColorMode.CYAN -> Color(0xFF00E5FF)
+            IslandBorderColorMode.GOLD -> Color(0xFFFFD54F)
+            IslandBorderColorMode.PURPLE -> Color(0xFFC084FC)
+            IslandBorderColorMode.EMERALD -> Color(0xFF34D399)
+        }
+        base.copy(alpha = (settings.islandBorderOpacityPercent.coerceIn(15, 100) / 100f))
+    } else {
+        Color(0x1FFFFFFF)
+    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(168.dp)
-            .clip(RoundedCornerShape(26.dp))
-            .background(cardBgBrush)
-            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(26.dp))
+            .clip(cornerShape)
+            .background(cardBgBrush, alpha = bgAlpha)
+            .border(borderWidth, borderColor, cornerShape)
             .padding(horizontal = 12.dp, vertical = 12.dp)
     ) {
         Row(modifier = Modifier.fillMaxSize()) {

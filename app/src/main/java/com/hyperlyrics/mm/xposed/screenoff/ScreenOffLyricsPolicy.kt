@@ -15,7 +15,9 @@ enum class ScreenOffAction {
  */
 object ScreenOffLyricsPolicy {
 
-    const val ACTIVATION_BOUNCE_GUARD_MS = 700L
+    const val ACTIVATION_BOUNCE_GUARD_MS = 1_100L
+    const val PROXIMITY_STARTUP_GRACE_MS = 1_500L
+    const val PROXIMITY_SUSTAINED_NEAR_MS = 650L
     const val POST_DISMISS_COOLDOWN_MS = 4_500L
     const val PAUSE_GRACE_MS = 6_000L
 

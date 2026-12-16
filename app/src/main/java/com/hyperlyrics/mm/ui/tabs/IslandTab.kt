@@ -3,20 +3,26 @@ package com.hyperlyrics.mm.ui.tabs
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -50,6 +57,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.hyperlyrics.mm.common.AccentColorMode
 import com.hyperlyrics.mm.common.AppStrings
 import com.hyperlyrics.mm.common.ExpandedThemeStyle
+import com.hyperlyrics.mm.common.IslandBorderColorMode
 import com.hyperlyrics.mm.common.MinimalLyricSlot
 import com.hyperlyrics.mm.common.ModuleSettings
 import com.hyperlyrics.mm.lyrics.model.TrackLyrics
@@ -170,7 +178,94 @@ fun IslandTab(
                     checked = settings.showInterludeDots,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(showInterludeDots = v) } }
                 )
+                CardDivider()
+                SettingSwitchRow(
+                    title = strings.hideLyricsUnavailableTitle,
+                    subtitle = strings.hideLyricsUnavailableSubtitle,
+                    checked = settings.hideLyricsWhenUnavailable,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(hideLyricsWhenUnavailable = v) } }
+                )
+                CardDivider()
+                SettingSwitchRow(
+                    title = strings.showHideLyricsBtnTitle,
+                    subtitle = strings.showHideLyricsBtnSubtitle,
+                    checked = settings.showHideLyricsButton,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(showHideLyricsButton = v) } }
+                )
             }
+        }
+
+        // Section 1.5: Island Customization (Outer Border, Corner Radius, Background Opacity)
+        SectionHeader(strings.sectionIslandStyle)
+        SettingsGroupCard {
+            SettingSliderRow(
+                title = strings.islandBorderWidthTitle,
+                valueLabel = if (settings.islandBorderWidthDp <= 0.05f) {
+                    strings.islandBorderOffLabel
+                } else {
+                    "${"%.1f".format(settings.islandBorderWidthDp)} dp"
+                },
+                value = settings.islandBorderWidthDp,
+                valueRange = 0f..3.0f,
+                steps = 11,
+                onValueChange = { v ->
+                    val snapped = (v * 4f).roundToInt() / 4f
+                    onUpdateSettings { it.copy(islandBorderWidthDp = snapped) }
+                }
+            )
+            if (settings.islandBorderWidthDp > 0.05f) {
+                CardDivider()
+                BorderColorPickerRow(
+                    title = strings.islandBorderColorTitle,
+                    selected = settings.islandBorderColorMode,
+                    strings = strings,
+                    onSelect = { mode -> onUpdateSettings { it.copy(islandBorderColorMode = mode) } }
+                )
+                CardDivider()
+                SettingSliderRow(
+                    title = strings.islandBorderOpacityTitle,
+                    valueLabel = "${settings.islandBorderOpacityPercent}%",
+                    value = settings.islandBorderOpacityPercent.toFloat(),
+                    valueRange = 15f..100f,
+                    steps = 16,
+                    onValueChange = { v ->
+                        onUpdateSettings { it.copy(islandBorderOpacityPercent = (v / 5f).roundToInt() * 5) }
+                    }
+                )
+            }
+            CardDivider()
+            SettingSliderRow(
+                title = strings.islandCornerRadiusTitle,
+                valueLabel = "${settings.islandCornerRadiusDp} dp",
+                value = settings.islandCornerRadiusDp.toFloat(),
+                valueRange = 14f..36f,
+                steps = 10,
+                onValueChange = { v ->
+                    onUpdateSettings { it.copy(islandCornerRadiusDp = (v / 2f).roundToInt() * 2) }
+                }
+            )
+            CardDivider()
+            SettingSliderRow(
+                title = strings.islandBgOpacityTitle,
+                valueLabel = "${settings.islandBgOpacityPercent}%",
+                value = settings.islandBgOpacityPercent.toFloat(),
+                valueRange = 65f..100f,
+                steps = 6,
+                onValueChange = { v ->
+                    onUpdateSettings { it.copy(islandBgOpacityPercent = (v / 5f).roundToInt() * 5) }
+                }
+            )
+        }
+
+        // Section 1.8: Lock Screen Media Player Lyrics
+        SectionHeader(strings.sectionLockscreen)
+        SettingsGroupCard {
+            SettingSwitchRow(
+                title = strings.lockscreenLyricsTitle,
+                subtitle = strings.lockscreenLyricsSubtitle,
+                checked = settings.lockscreenLyricsEnabled,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(lockscreenLyricsEnabled = v) } }
+            )
         }
 
         // Section 2: Minimal / Collapsed Island
@@ -443,13 +538,91 @@ private fun ScreenOffLyricsPreviewDialog(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = strings.screenOffWakeHint,
                 color = Color(0x55FFFFFF),
-                fontSize = 11.sp,
+                fontSize = 10.5.sp,
                 textAlign = TextAlign.Center
             )
+            Spacer(modifier = Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0x14FFFFFF))
+                    .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(18.dp))
+                    .clickable { onDismiss() }
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Text(text = strings.screenOffActionSleep, color = Color(0x88FFFFFF), fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BorderColorPickerRow(
+    title: String,
+    selected: IslandBorderColorMode,
+    strings: AppStrings,
+    onSelect: (IslandBorderColorMode) -> Unit
+) {
+    val options = listOf(
+        Triple(IslandBorderColorMode.DYNAMIC, strings.borderColorDynamic, YtmColors.CrimsonSoft),
+        Triple(IslandBorderColorMode.CRIMSON, strings.borderColorCrimson, Color(0xFFFF0033)),
+        Triple(IslandBorderColorMode.WHITE, strings.borderColorWhite, Color.White),
+        Triple(IslandBorderColorMode.CYAN, strings.borderColorCyan, Color(0xFF00E5FF)),
+        Triple(IslandBorderColorMode.GOLD, strings.borderColorGold, Color(0xFFFFD54F)),
+        Triple(IslandBorderColorMode.PURPLE, strings.borderColorPurple, Color(0xFFC084FC)),
+        Triple(IslandBorderColorMode.EMERALD, strings.borderColorEmerald, Color(0xFF34D399))
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Text(
+            text = title,
+            color = YtmColors.TextPrimary,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { (mode, label, dotColor) ->
+                val isSelected = mode == selected
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (isSelected) Color(0x26FF0033) else YtmColors.SurfaceElevated)
+                        .border(
+                            width = if (isSelected) 1.2.dp else 1.dp,
+                            color = if (isSelected) dotColor else YtmColors.Hairline,
+                            shape = RoundedCornerShape(18.dp)
+                        )
+                        .clickable { onSelect(mode) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = label,
+                        color = if (isSelected) Color.White else YtmColors.TextSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
+            }
         }
     }
 }
