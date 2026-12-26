@@ -66,6 +66,10 @@ object ExpandedIslandCoordinator {
     )
 
     @Volatile
+    var isHyperOsNativeIslandAvailable: Boolean = false
+        private set
+
+    @Volatile
     private var nativeApi: NativeBinderApi? = null
 
     @Volatile
@@ -76,10 +80,12 @@ object ExpandedIslandCoordinator {
 
         val api = NativeBinderApi.create(classLoader) ?: run {
             hookedClassLoaders.remove(classLoader)
-            ModuleLogger.w(TAG, "HyperOS expanded media island classes not found on this ROM")
+            isHyperOsNativeIslandAvailable = false
+            ModuleLogger.i(TAG, "HyperOS native media island absent -> Universal Dynamic Island will handle this device")
             return
         }
         nativeApi = api
+        isHyperOsNativeIslandAvailable = true
 
         val hookTargets = listOfNotNull(
             api.attachMethod to Action.ATTACH,

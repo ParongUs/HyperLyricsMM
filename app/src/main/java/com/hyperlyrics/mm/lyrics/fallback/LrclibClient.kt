@@ -201,6 +201,6 @@ class LrclibClient(
 
     companion object {
         private const val TAG = "LrclibClient"
-        private const val USER_AGENT = "HyperLyricsMM/1.5.0 (https://github.com/ParongUs/HyperLyricsMM)"
+        private const val USER_AGENT = "HyperLyricsMM/1.6.0 (https://github.com/ParongUs/HyperLyricsMM)"
     }
 }

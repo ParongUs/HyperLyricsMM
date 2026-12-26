@@ -72,6 +72,7 @@ internal object PinnedFloatingIslandOverlay {
     private var backdropView: YtmAmbientBackdropView? = null
     private var rimBorderView: View? = null
     private var leftPane: LinearLayout? = null
+    private var headerRowView: LinearLayout? = null
     private var dividerView: View? = null
     private var rightPane: FrameLayout? = null
     private var albumImage: ImageView? = null
@@ -484,9 +485,9 @@ internal object PinnedFloatingIslandOverlay {
             }
         )
 
-        // Right Pane: FlowingLyricsView
+        // Right Pane: FlowingLyricsView (top clearance prevents overlapping top-right ✕ & Pin buttons)
         val right = FrameLayout(context).apply {
-            setPadding(dp(context, 9f), dp(context, 6f), dp(context, 12f), dp(context, 6f))
+            setPadding(dp(context, 9f), dp(context, 30f), dp(context, 12f), dp(context, 6f))
         }
         splitRow.addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 
@@ -556,6 +557,7 @@ internal object PinnedFloatingIslandOverlay {
         backdropView = backdrop
         rimBorderView = rimView
         leftPane = left
+        headerRowView = headerRow
         dividerView = div
         rightPane = right
         albumImage = cover
@@ -742,12 +744,16 @@ internal object PinnedFloatingIslandOverlay {
         dividerView?.visibility = if (hideLyrics) View.GONE else View.VISIBLE
         rightPane?.visibility = if (hideLyrics) View.GONE else View.VISIBLE
 
+        // Prevent title/artist from colliding with top-right ✕ & Pin buttons when full-width
+        headerRowView?.setPadding(0, 0, if (hideLyrics) dp(ctx, 64f) else 0, 0)
+
         leftPane?.layoutParams?.let { lp ->
             val targetW = if (hideLyrics) {
                 ViewGroup.LayoutParams.MATCH_PARENT
             } else {
-                (cardW * settings.leftPaneFraction).roundToInt()
-                    .coerceIn(dp(ctx, 126f), (cardW - dp(ctx, 118f)).coerceAtLeast(dp(ctx, 126f)))
+                val safeFraction = settings.leftPaneFraction.coerceAtLeast(0.42f)
+                (cardW * safeFraction).roundToInt()
+                    .coerceIn(dp(ctx, 138f), (cardW - dp(ctx, 118f)).coerceAtLeast(dp(ctx, 138f)))
             }
             if (lp.width != targetW) {
                 lp.width = targetW
@@ -796,8 +802,13 @@ internal object PinnedFloatingIslandOverlay {
         }
         resizeGripView?.setAccentColor(effectivePalette.accent)
 
+        val hideLyrics = YouTubeMusicSessionTracker.shouldHideLyricsPane(settings)
         val manuallyHidden = YouTubeMusicSessionTracker.isLyricsManuallyHiddenForCurrentTrack
-        val hideBtnVisible = settings.showHideLyricsButton || manuallyHidden
+        val hideBtnVisible = when {
+            manuallyHidden -> true
+            hideLyrics -> false
+            else -> settings.showHideLyricsButton
+        }
         lyricsHideBtn?.apply {
             visibility = if (hideBtnVisible) View.VISIBLE else View.GONE
             text = if (manuallyHidden) "♪" else "✕"
@@ -915,6 +926,7 @@ internal object PinnedFloatingIslandOverlay {
         backdropView = null
         rimBorderView = null
         leftPane = null
+        headerRowView = null
         dividerView = null
         rightPane = null
         albumImage = null

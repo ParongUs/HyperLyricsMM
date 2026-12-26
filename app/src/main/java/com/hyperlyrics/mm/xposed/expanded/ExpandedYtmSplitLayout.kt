@@ -145,8 +145,9 @@ internal object ExpandedYtmSplitLayout {
         }
 
         val cardWidthPx = resolveCardWidthPx(player)
-        val leftPanePx = (cardWidthPx * settings.leftPaneFraction).roundToInt()
-            .coerceIn(dp(player.context, 134f), cardWidthPx - dp(player.context, 140f))
+        val safeFraction = settings.leftPaneFraction.coerceAtLeast(0.42f)
+        val leftPanePx = (cardWidthPx * safeFraction).roundToInt()
+            .coerceIn(dp(player.context, 146f), cardWidthPx - dp(player.context, 140f))
 
         // 1. Ensure backdrop, border overlay, divider, FlowingLyricsView, hide toggle, and Pin toggle exist
         val backdrop = ensureBackdropView(player, api, state)
@@ -285,7 +286,8 @@ internal object ExpandedYtmSplitLayout {
         updateDividerLayout(divider, api, player.context, leftPanePx)
         divider.visibility = View.VISIBLE
 
-        updateLyricsLayout(lyricsView, api, player.context, leftPanePx)
+        val showTopButtons = settings.showPinButtonOnIsland || isPinned || settings.showHideLyricsButton
+        updateLyricsLayout(lyricsView, api, player.context, leftPanePx, showTopButtons)
         lyricsView.visibility = View.VISIBLE
         lyricsView.positionProvider = positionProvider
         lyricsView.onSeekRequested = onSeekRequested
@@ -334,7 +336,7 @@ internal object ExpandedYtmSplitLayout {
                         v.post {
                             if (state.ytmActive) {
                                 updateDividerLayout(divider, api, v.context, refreshedLeft)
-                                updateLyricsLayout(lyricsView, api, v.context, refreshedLeft)
+                                updateLyricsLayout(lyricsView, api, v.context, refreshedLeft, showTopButtons)
                                 api.cloneFrom(state.nativeConstraintSet)?.let { rebuilt ->
                                     buildCompactLeftConstraints(
                                         api, rebuilt, ids, v.context, refreshedLeft, state.lastHasRealLikeAction
@@ -824,12 +826,18 @@ internal object ExpandedYtmSplitLayout {
         divider.layoutParams = lp
     }
 
-    private fun updateLyricsLayout(lyricsView: View, api: ConstraintApi, context: Context, leftPanePx: Int) {
+    private fun updateLyricsLayout(
+        lyricsView: View,
+        api: ConstraintApi,
+        context: Context,
+        leftPanePx: Int,
+        reserveTopButtons: Boolean = true
+    ) {
         val lp = api.createLayoutParams(0, 0)
         api.setConstraints(lp, startToStart = 0, endToEnd = 0, topToTop = 0, bottomToBottom = 0)
         lp.marginStart = leftPanePx + dp(context, 9f)
         lp.marginEnd = dp(context, 12f)
-        lp.topMargin = dp(context, 6f)
+        lp.topMargin = dp(context, if (reserveTopButtons) 28f else 6f)
         lp.bottomMargin = dp(context, 6f)
         lyricsView.layoutParams = lp
     }

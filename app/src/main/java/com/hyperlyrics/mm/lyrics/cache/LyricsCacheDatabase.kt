@@ -57,6 +57,19 @@ class LyricsCacheDatabase(context: Context) : SQLiteOpenHelper(
                 onCreate(db)
             }
         }
+        if (oldVersion < 3) {
+            // Purge any previously poisoned YTM Up-Next/Queue RecyclerView scrapes from cache
+            runCatching {
+                db.execSQL(
+                    """
+                    DELETE FROM $TABLE_LYRICS
+                    WHERE payload_json LIKE '%Şimdikinden sonra%'
+                       OR payload_json LIKE '%Up next%'
+                       OR (is_synced = 0 AND payload_json LIKE '%YouTube Music Offline%' AND payload_json LIKE '%•%')
+                    """.trimIndent()
+                )
+            }
+        }
     }
 
     fun get(videoId: String?, title: String, artist: String): TrackLyrics? {
@@ -222,7 +235,7 @@ class LyricsCacheDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "hyperlyrics_mm_cache.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val TABLE_LYRICS = "ytm_lyrics_cache"
         private const val MAX_UNPINNED_ENTRIES = 2000
 

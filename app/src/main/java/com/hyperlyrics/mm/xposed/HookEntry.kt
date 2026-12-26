@@ -10,6 +10,7 @@ import com.hyperlyrics.mm.xposed.lockscreen.LockscreenMediaLyricsCoordinator
 import com.hyperlyrics.mm.xposed.minimal.MinimalIslandCoordinator
 import com.hyperlyrics.mm.xposed.screenoff.ScreenOffLyricsController
 import com.hyperlyrics.mm.xposed.session.YouTubeMusicSessionTracker
+import com.hyperlyrics.mm.xposed.universal.UniversalIslandCoordinator
 import com.hyperlyrics.mm.xposed.ytm.YouTubeMusicProcessHooker
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedInterface.Hooker
@@ -80,6 +81,7 @@ class HookEntry : XposedModule() {
                     (chain.thisObject as? Application)?.let { app ->
                         YouTubeMusicSessionTracker.start(app)
                         ScreenOffLyricsController.start(app)
+                        UniversalIslandCoordinator.startIfNonHyperOs(app)
                     }
                     return result
                 }

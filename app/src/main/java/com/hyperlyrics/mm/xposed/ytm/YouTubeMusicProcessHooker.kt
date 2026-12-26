@@ -386,17 +386,21 @@ object YouTubeMusicProcessHooker {
 
     private fun maybeScheduleRecyclerHarvest(tv: TextView) {
         var parent = tv.parent as? ViewGroup
-        var recyclerCandidate: ViewGroup? = null
-        repeat(5) {
+        var lyricsContainer: ViewGroup? = null
+        repeat(6) {
             val cur = parent ?: return@repeat
             val clsName = cur.javaClass.name
-            if (clsName.contains("RecyclerView") || clsName.contains("Lyrics")) {
-                recyclerCandidate = cur
+            val resName = runCatching {
+                if (cur.id != View.NO_ID) cur.resources.getResourceEntryName(cur.id) else ""
+            }.getOrDefault("")
+            // Strictly require an explicit Lyrics view/resource name — NEVER scrape generic Up-Next/Queue RecyclerViews!
+            if (clsName.contains("Lyric", ignoreCase = true) || resName.contains("lyric", ignoreCase = true)) {
+                lyricsContainer = cur
                 return@repeat
             }
             parent = cur.parent as? ViewGroup
         }
-        val target = recyclerCandidate ?: return
+        val target = lyricsContainer ?: return
         if (target.childCount < 5) return
         pendingRecyclerContainerRef = WeakReference(target)
         mainHandler.removeCallbacks(recyclerHarvestRunnable)
@@ -412,6 +416,18 @@ object YouTubeMusicProcessHooker {
 
         val collected = ArrayList<String>(32)
         collectChildTextViews(container, collected, depth = 0)
+
+        // Reject immediately if this container holds YouTube Music Queue / Up-Next / Playlist UI elements
+        val queueUiMarkers = listOf(
+            "şimdikinden sonra", "up next", "play next", "related", "ilgili",
+            "dinlenme", "views", "subscribers", "abone", "kaydet", "save to playlist"
+        )
+        val hasQueueMarker = collected.any { raw ->
+            val lower = raw.lowercase()
+            queueUiMarkers.any { lower.contains(it) } ||
+                Regex("""•\s*\d{1,2}:\d{2}""").containsMatchIn(raw)
+        }
+        if (hasQueueMarker) return
 
         // Filter out UI headers/buttons; keep lyric lines
         val cleaned = collected

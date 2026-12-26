@@ -156,7 +156,7 @@ object MinimalIslandCoordinator {
                             view.findViewWithTag<View>(TAG_MINIMAL_LYRIC)?.visibility == View.VISIBLE
                         ) {
                             val screenW = Resources.getSystem().displayMetrics.widthPixels.toFloat()
-                            if (screenW > 0f) return screenW * 0.94f
+                            if (screenW > 0f) return screenW * 0.60f
                         }
                         return chain.proceed()
                     }
@@ -257,6 +257,7 @@ object MinimalIslandCoordinator {
             settings.minimalLyricsEnabled &&
             isSupported &&
             YouTubeMusicSessionTracker.isPlaying &&
+            !YouTubeMusicSessionTracker.shouldHideLyricsPane(settings) &&
             activeLineText.isNotEmpty()
 
         if (!showMinimal) {
@@ -308,9 +309,12 @@ object MinimalIslandCoordinator {
             }
         }
 
+        val dm = host.resources.displayMetrics
+        val screenWidthDp = if (dm.density > 0f) (dm.widthPixels / dm.density).toInt() else 360
+        val safeMaxWidthDp = minOf(settings.minimalMaxWidthDp, (screenWidthDp * 0.34f).toInt().coerceAtLeast(96))
         lyricView.configure(
             fontSizeSp = settings.minimalFontSizeSp,
-            maxWidthDp = settings.minimalMaxWidthDp
+            maxWidthDp = safeMaxWidthDp
         )
         lyricView.setPlaying(YouTubeMusicSessionTracker.isPlaying)
         lyricView.setLyricLine(activeLineText)
