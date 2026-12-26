@@ -153,29 +153,7 @@ object YouTubeMusicProcessHooker {
             ModuleLogger.d(TAG, "Optional SQLite cursor observer skipped: ${it.message}")
         }
 
-        // 3. Hook Uri.parse to opportunistically detect YouTube watch/thumbnail videoIds
-        runCatching {
-            val uriClass = classLoader.loadClass("android.net.Uri")
-            val parseMethod = uriClass.getDeclaredMethod("parse", String::class.java)
-            module.hook(parseMethod).intercept(object : Hooker {
-                override fun intercept(chain: Chain): Any? {
-                    val uriStr = chain.args.firstOrNull() as? String
-                    if (uriStr != null &&
-                        (uriStr.contains("i.ytimg.com/vi") || uriStr.contains("music.youtube.com/watch"))
-                    ) {
-                        val vid = YouTubeMusicInnertubeClient.extractVideoIdFromUri(uriStr)
-                        if (vid != null && vid != lastReportedId) {
-                            reportVideoIdAsync(vid, currentTitle, currentArtist)
-                        }
-                    }
-                    return chain.proceed()
-                }
-            })
-        }.onFailure {
-            ModuleLogger.d(TAG, "Optional Uri.parse videoId observer skipped: ${it.message}")
-        }
-
-        // 4. Hook TextView.setText to capture BOTH static multi-line Lyrics AND synced RecyclerView Lyrics tabs!
+        // 3. Hook TextView.setText to capture ONLY explicit Lyrics views (never Up-Next/Queue RecyclerViews)
         runCatching {
             val setText = TextView::class.java.getDeclaredMethod(
                 "setText",
@@ -265,6 +243,8 @@ object YouTubeMusicProcessHooker {
         val artist = metadata.getString(MediaMetadata.METADATA_KEY_ARTIST)?.trim().orEmpty()
         val duration = metadata.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L)
 
+        val trackChanged = title.isNotEmpty() &&
+            (!title.equals(currentTitle, ignoreCase = true) || !artist.equals(currentArtist, ignoreCase = true))
         if (title.isNotEmpty()) {
             currentTitle = title
             currentArtist = artist
@@ -287,6 +267,9 @@ object YouTubeMusicProcessHooker {
 
         if (videoId != null) {
             reportVideoIdAsync(videoId, title, artist)
+        } else if (trackChanged) {
+            // Never carry over the previous song's videoId onto a new track!
+            lastReportedId = null
         }
 
         // Proactively scan YTM's local offline SQLite DBs regardless of VoLTE/network flags
@@ -353,11 +336,24 @@ object YouTubeMusicProcessHooker {
         val titleSnap = currentTitle
         val artistSnap = currentArtist
         val durSnap = currentDurationMs
-        val vidSnap = lastReportedId
+        val vidSnap = lastReportedId ?: return // Require verified videoId so other tracks' SQLite blobs are never misattributed!
         val ctx = appContext ?: return
 
         executor.execute {
             if (currentTrackIdentity() != trackKey || lastDeliveredSyncedKey == trackKey) return@execute
+            // Verify this SQLite blob actually belongs to the currently playing videoId!
+            val vidBytes = vidSnap.toByteArray(Charsets.UTF_8)
+            var matchesVid = false
+            if (copy.size >= vidBytes.size) {
+                outer@ for (i in 0..(copy.size - vidBytes.size)) {
+                    for (j in vidBytes.indices) {
+                        if (copy[i + j] != vidBytes[j]) continue@outer
+                    }
+                    matchesVid = true
+                    break
+                }
+            }
+            if (!matchesVid) return@execute
             val parsed = if (copy[0] == '{'.code.toByte()) {
                 runCatching {
                     YouTubeMusicInnertubeClient.parseBrowseLyricsResponse(

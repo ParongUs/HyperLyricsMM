@@ -57,6 +57,7 @@ object YouTubeMusicOfflineExtractor {
         // If MediaSession didn't include videoId while offline, resolve it from YTM's offline DBs first!
         val resolvedVideoId = videoId?.takeIf { YouTubeMusicInnertubeClient.isValidVideoId(it) }
             ?: resolveVideoIdByTitle(dbFiles, title)
+            ?: return null // Never pull a random other song's offline lyrics when videoId is unknown!
 
         var staticFallback: TrackLyrics? = null
         for (dbFile in dbFiles) {
@@ -291,13 +292,13 @@ object YouTubeMusicOfflineExtractor {
                                     if (parsed != null && parsed.hasVocalLines) {
                                         val keyMatchesVid = videoId != null && (
                                             rowKey.contains(videoId) ||
-                                                keyPatterns.take(7).any { p -> rowKey.contains(p) } ||
+                                                keyPatterns.any { p -> rowKey.contains(p) } ||
                                                 containsSubarray(blob, videoId.toByteArray(Charsets.UTF_8))
                                             )
-                                        if (parsed.isSynced && (videoId == null || keyMatchesVid)) {
+                                        if (parsed.isSynced && keyMatchesVid) {
                                             return parsed
                                         }
-                                        if (staticFallback == null && (videoId == null || keyMatchesVid)) {
+                                        if (staticFallback == null && keyMatchesVid) {
                                             staticFallback = parsed
                                         }
                                     }
@@ -377,8 +378,6 @@ object YouTubeMusicOfflineExtractor {
                 if (b64Std.length >= 8) out.add(b64Std)
             }
         }
-        out.add("MPLY")
-        out.add("TVBM") // Base64("MPL") alignment 0
         return out.toList()
     }
 

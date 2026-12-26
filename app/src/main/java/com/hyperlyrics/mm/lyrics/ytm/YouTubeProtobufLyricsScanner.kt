@@ -355,6 +355,11 @@ object YouTubeProtobufLyricsScanner {
         if (text.startsWith("http://") || text.startsWith("https://")) return false
         if (text.startsWith("MPLY") || text.startsWith("{") || text.startsWith("<")) return false
         if (text.contains("://") || text.contains("youtubei/")) return false
+        // Reject internal YouTube/protobuf entity keys like "t_zlrLAp5OIJ9-9" or opaque Base64 IDs
+        if (!text.contains(' ') && (text.contains('_') || text.startsWith("t_") || text.startsWith("d_"))) return false
+        if (!text.contains(' ') && text.length >= 10 &&
+            text.any(Char::isDigit) && text.any(Char::isUpperCase) && text.any(Char::isLowerCase)
+        ) return false
         if (isInterlude(text)) return true
         val letters = text.count { it.isLetter() }
         return letters >= 2
